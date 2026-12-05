@@ -1,0 +1,16 @@
+[package]
+name = "prism_ui"
+version = "0.1.0"
+license = "MIT"
+
+[dependencies]
+hostapi = { path = "../../invar/packages/hostapi" }
+signals = { path = "../../invar/packages/signals" }
+view = { path = "../../invar/packages/view" }
+ui = { path = "../../invar/packages/ui" }
+kit = { path = "../../invar/packages/kit" }
+lg = { path = "../../invar/packages/lg" }
+motion = { path = "../../invar/packages/motion" }
+paint = { path = "../../invar/packages/paint" }
+pixels = { path = "../../invar/packages/pixels" }
+text = { path = "../../invar/packages/text" }

@@ -1,0 +1,2734 @@
+import "kit"
+import "motion"
+import "pixels"
+import "signals"
+import "ui"
+import "view"
+
+let c_ink : Int64 = 0xFFFFFFFFL
+let c_ink_80 : Int64 = 0xFFFFFFCCL
+let c_ink_70 : Int64 = 0xFFFFFFB3L
+let c_ink_55 : Int64 = 0xFFFFFF8CL
+let c_ink_45 : Int64 = 0xFFFFFF73L
+let c_ink_35 : Int64 = 0xFFFFFF59L
+let c_fill_06 : Int64 = 0xFFFFFF0FL
+let c_fill_08 : Int64 = 0xFFFFFF14L
+let c_fill_12 : Int64 = 0xFFFFFF1FL
+let c_fill_16 : Int64 = 0xFFFFFF29L
+let c_fill_22 : Int64 = 0xFFFFFF38L
+let c_border_soft : Int64 = 0xFFFFFF16L
+let c_border_mid : Int64 = 0xFFFFFF24L
+let c_border_hi : Int64 = 0xFFFFFF33L
+let c_panel_bg : Int64 = 0x12141CEEL
+let c_sidebar_bg : Int64 = 0x0D0F16F5L
+let c_hud_bg : Int64 = 0x12151EE6L
+let c_pop_bg : Int64 = 0x12151EEEL
+let c_pill_bg : Int64 = 0x0B0D14F2L
+let c_track : Int64 = 0xFFFFFF30L
+let c_track_fill : Int64 = 0xFFFFFFF5L
+let c_on_white : Int64 = 0xFFFFFFF2L
+let c_on_white_ink : Int64 = 0x0B0C10FFL
+let c_amber : Int64 = 0xFFB340FFL
+let c_amber_ink : Int64 = 0xFFCE85FFL
+let c_amber_bg : Int64 = 0xFFB34024L
+let c_amber_stroke : Int64 = 0xFFB34055L
+let c_green : Int64 = 0x34D399FFL
+let c_stut_bg : Int64 = 0x1A140CDDL
+
+fn ch(c : Int64, shift : Int) -> Double {
+  ((c >> shift) & 0xFF.to_int64()).to_double()
+}
+
+fn clamp_d(v : Double, lo : Double, hi : Double) -> Double {
+  if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn tr(en : Bool, zh : String, en_s : String) -> String {
+  if en { en_s } else { zh }
+}
+
+fn format_pct(scale : Double) -> String {
+  let pct = (scale * 100.0).round().to_int()
+  "\{pct}%"
+}
+
+fn format_offset(sec : Double) -> String {
+  let tenths = (sec * 10.0).round().to_int()
+  let neg = tenths < 0
+  let abs_t = if neg { -tenths } else { tenths }
+  let whole = abs_t / 10
+  let frac = abs_t % 10
+  if tenths == 0 {
+    "0.0s"
+  } else if neg {
+    "-\{whole}.\{frac}s"
+  } else {
+    "+\{whole}.\{frac}s"
+  }
+}
+
+fn scrim_key(top : Int64, bottom : Int64) -> String {
+  let key = "prism:scrim:\{top}:\{bottom}"
+  if ui::image_bytes_for(key).is_none() {
+    let px = 64
+    let rgba = FixedArray::make(px * 4, 0 as Byte)
+    let mut y = 0
+    while y < px {
+      let t = y.to_double() / (px - 1).to_double()
+      let mut k = 0
+      while k < 4 {
+        let s = 24 - k * 8
+        let v = ch(top, s) + (ch(bottom, s) - ch(top, s)) * t
+        rgba[y * 4 + k] = v.round().to_int() as Byte
+        k = k + 1
+      }
+      y = y + 1
+    }
+    ui::add_image(key, pixels::png(1, px, rgba))
+  }
+  key
+}
+
+fn mount_scrim(
+  parent : view::View,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  top : Int64,
+  bottom : Int64,
+) -> Unit {
+  let key = scrim_key(top, bottom)
+  let _ = parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .offset(view::Live::Is((x, y)))
+      .width(view::Live::Is(Some(w)))
+      .height(view::Live::Is(Some(h)))
+      .image_covers(view::Live::Is(false))
+      .image_contains(view::Live::Is(false))
+      .image_fades(view::Live::Is(false))
+      .image(view::Live::Is(Some((key, "", 0))))
+  })
+}
+
+fn split_path_segs(path : String) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  let n = path.length()
+  if n == 0 {
+    return out
+  }
+  let mut start = 0
+  let mut i = 0
+  while i <= n {
+    if i == n || path[i] == 47 {
+      if i > start {
+        let seg = path.slice(start, i)
+        let prefix = path.slice(0, i)
+        out.push((seg, prefix))
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  out
+}
+
+fn proj_name(proj : Int, stereo : Int) -> String {
+  if proj == 1 && stereo == 1 {
+    "VR180 SBS"
+  } else if proj == 1 && stereo == 2 {
+    "VR180 TB"
+  } else if proj == 1 {
+    "VR180"
+  } else if proj == 2 {
+    "360°"
+  } else if stereo == 1 {
+    "3D SBS"
+  } else if stereo == 2 {
+    "3D TB"
+  } else {
+    "2D 巨幕"
+  }
+}
+
+fn item_meta_label(item : MediaItem, for_recent : Bool, en : Bool) -> String {
+  if for_recent && item.resume_sec > 10.0 && item.dur_sec > 10.0 {
+    let rem = format_remaining(item.dur_sec, item.resume_sec, en)
+    if item.parts > 1 {
+      if en { "\{rem} · \{item.parts} parts" } else { "\{rem} · 共 \{item.parts} 段" }
+    } else {
+      rem
+    }
+  } else if item.resume_sec > 10.0 && item.dur_sec > 10.0 {
+    format_remaining(item.dur_sec, item.resume_sec, en)
+  } else if item.parts > 1 {
+    let dur = if item.dur_sec > 0.5 { format_time(item.dur_sec) } else { item.size_label }
+    if en { "\{item.parts} parts · \{dur}" } else { "\{item.parts} 段 · \{dur}" }
+  } else if item.dur_sec > 0.5 {
+    format_time(item.dur_sec)
+  } else {
+    item.size_label
+  }
+}
+
+fn item_resume_width(item : MediaItem, max_w : Double) -> Double {
+  if item.dur_sec <= 1.0 || item.resume_sec <= 1.0 {
+    return 0.0
+  }
+  clamp_d(item.resume_sec / item.dur_sec, 0.0, 1.0) * max_w
+}
+
+fn filter_dirs(items : Array[MediaItem]) -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  let mut i = 0
+  while i < items.length() {
+    if items[i].is_dir {
+      out.push(items[i])
+    }
+    i = i + 1
+  }
+  out
+}
+
+fn filter_videos(items : Array[MediaItem], filter_mode : Int) -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  let mut i = 0
+  while i < items.length() {
+    let it = items[i]
+    if !it.is_dir {
+      let ok = if filter_mode == 1 {
+        it.proj == 1 || it.proj == 2
+      } else if filter_mode == 2 {
+        it.proj == 0
+      } else {
+        true
+      }
+      if ok {
+        out.push(it)
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+fn chunk_rows(items : Array[MediaItem], cols : Int) -> Array[Array[MediaItem]] {
+  let rows : Array[Array[MediaItem]] = []
+  let mut i = 0
+  while i < items.length() {
+    let row : Array[MediaItem] = []
+    let mut k = 0
+    while k < cols && i + k < items.length() {
+      row.push(items[i + k])
+      k = k + 1
+    }
+    rows.push(row)
+    i = i + cols
+  }
+  rows
+}
+
+fn find_root_label(tabs : Array[RootTab], id : String, en : Bool) -> String {
+  if id == "settings" {
+    return tr(en, "设置与连接", "Settings & Connection")
+  }
+  let mut i = 0
+  while i < tabs.length() {
+    if tabs[i].id == id {
+      return tabs[i].label
+    }
+    i = i + 1
+  }
+  if id == "all" {
+    tr(en, "全部视频", "All Videos")
+  } else if id == "recent" {
+    tr(en, "最近观看", "Recent")
+  } else {
+    id
+  }
+}
+
+fn is_pc_source(root_id : String) -> Bool {
+  if root_id == "all" || root_id == "recent" || root_id == "local" || root_id == "settings" {
+    return false
+  }
+  if root_id.length() >= 4 && root_id.slice(0, 4) == "net_" {
+    return false
+  }
+  if root_id.length() >= 5 && root_id.slice(0, 5) == "dlna_" {
+    return false
+  }
+  true
+}
+
+fn set_bool_if(sig : signals::Signal[Bool], v : Bool) -> Unit {
+  if sig.untracked() != v {
+    sig.set(v)
+  }
+}
+
+fn set_int_if(sig : signals::Signal[Int], v : Int) -> Unit {
+  if sig.untracked() != v {
+    sig.set(v)
+  }
+}
+
+fn set_double_if(sig : signals::Signal[Double], v : Double) -> Unit {
+  if sig.untracked() != v {
+    sig.set(v)
+  }
+}
+
+fn set_str_if(sig : signals::Signal[String], v : String) -> Unit {
+  if sig.untracked() != v {
+    sig.set(v)
+  }
+}
+
+fn proj_index(proj : Int, stereo : Int, auto_mode : Bool) -> Int {
+  if auto_mode {
+    0
+  } else if proj == 1 && stereo == 1 {
+    1
+  } else if proj == 1 && stereo == 2 {
+    2
+  } else if proj == 2 {
+    3
+  } else if proj == 0 && stereo == 0 {
+    4
+  } else {
+    5
+  }
+}
+
+fn hz_index(hz_mode : Int) -> Int {
+  if hz_mode == 72 { 1 } else if hz_mode == 90 { 2 } else if hz_mode == 120 { 3 } else { 0 }
+}
+
+fn format_pitch(deg : Double) -> String {
+  let d = deg.round().to_int()
+  if d > 0 { "+\{d}°" } else { "\{d}°" }
+}
+
+fn format_dist(m : Double) -> String {
+  let tenths = (m * 10.0).round().to_int()
+  let whole = tenths / 10
+  let frac = tenths % 10
+  "\{whole}.\{frac} m"
+}
+
+fn rgba_with_alpha(rgb_base : Int64, a_01 : Double) -> Int64 {
+  let clamped = clamp_d(a_01, 0.0, 1.0)
+  let a = (clamped * 255.0).round().to_int().to_int64()
+  (rgb_base & 0xFFFFFF00L) | a
+}
+
+fn mount_icon_btn(
+  parent : view::View,
+  paths : Array[String],
+  active : () -> Bool,
+  press : () -> Unit,
+) -> Unit {
+  <ui::Box
+    in={parent}
+    width={40.0}
+    height={40.0}
+    radius={20.0}
+    center
+    on_press=>{ press() }
+    ref_view={fn(v : view::View) -> Unit {
+      let _ = motion::press_feel(v, size=(40.0, 40.0))
+      let _ = v
+        .ground(view::Live::By(fn() {
+          if active() {
+            c_on_white
+          } else if v.pointed_in() {
+            c_fill_22
+          } else {
+            c_fill_12
+          }
+        }))
+        .edge(view::Live::By(fn() {
+          if active() {
+            (0.0, 0x00000000L)
+          } else {
+            (1.0, c_border_soft)
+          }
+        }))
+      let _ = kit::svg_icon_paths(
+        v,
+        paths,
+        size=19.0,
+        stroke_width=1.75,
+        color=view::Live::By(fn() { if active() { c_on_white_ink } else { c_ink } }),
+      )
+    }}
+  />
+}
+
+fn mount_segmented_dyn(
+  parent : view::View,
+  labels_zh : Array[String],
+  labels_en : Array[String],
+  is_en : signals::Signal[Bool],
+  selected : () -> Int,
+  on_select : (Int) -> Unit,
+  total_w : Double,
+  h : Double,
+  font_size : Double,
+) -> Unit {
+  let n = labels_zh.length()
+  if n == 0 {
+    return
+  }
+  let inner_w = total_w - 6.0
+  let seg_w = inner_w / n.to_double()
+  <ui::Row
+    in={parent}
+    width={total_w}
+    height={h}
+    radius={h / 2.0}
+    pad={3.0}
+    bg={c_fill_08}
+    border_color={c_border_soft}
+    border_width={1.0}
+    align={.Middle}
+    rigid
+    ref_view={fn(row : view::View) -> Unit {
+      let mut i = 0
+      while i < n {
+        let idx = i
+        let lbl_zh = labels_zh[idx]
+        let lbl_en = if idx < labels_en.length() { labels_en[idx] } else { lbl_zh }
+        <ui::Box
+          in={row}
+          width={seg_w}
+          height={h - 6.0}
+          radius={(h - 6.0) / 2.0}
+          center
+          on_press=>{ on_select(idx) }
+          ref_view={fn(btn : view::View) -> Unit {
+            let _ = btn.ground(view::Live::By(fn() {
+              if selected() == idx {
+                c_fill_22
+              } else if btn.pointed_in() {
+                c_fill_08
+              } else {
+                0x00000000L
+              }
+            }))
+          }}
+        >
+          <ui::Text
+            size={font_size}
+            weight={600}
+            color_by=>{ if selected() == idx { c_ink } else { c_ink_70 } }
+            text_by=>{ if is_en.get() { lbl_en } else { lbl_zh } }
+            lines={1}
+          />
+        </ui::Box>
+        i = i + 1
+      }
+    }}
+  />
+}
+
+fn mount_segmented(
+  parent : view::View,
+  labels : Array[String],
+  selected : () -> Int,
+  on_select : (Int) -> Unit,
+  total_w : Double,
+  h : Double,
+  font_size : Double,
+) -> Unit {
+  let n = labels.length()
+  if n == 0 {
+    return
+  }
+  let inner_w = total_w - 6.0
+  let seg_w = inner_w / n.to_double()
+  <ui::Row
+    in={parent}
+    width={total_w}
+    height={h}
+    radius={h / 2.0}
+    pad={3.0}
+    bg={c_fill_08}
+    border_color={c_border_soft}
+    border_width={1.0}
+    align={.Middle}
+    rigid
+    ref_view={fn(row : view::View) -> Unit {
+      let mut i = 0
+      while i < n {
+        let idx = i
+        let lbl = labels[idx]
+        <ui::Box
+          in={row}
+          width={seg_w}
+          height={h - 6.0}
+          radius={(h - 6.0) / 2.0}
+          center
+          on_press=>{ on_select(idx) }
+          ref_view={fn(btn : view::View) -> Unit {
+            let _ = btn.ground(view::Live::By(fn() {
+              if selected() == idx {
+                c_fill_22
+              } else if btn.pointed_in() {
+                c_fill_08
+              } else {
+                0x00000000L
+              }
+            }))
+          }}
+        >
+          <ui::Text
+            size={font_size}
+            weight={600}
+            color_by=>{ if selected() == idx { c_ink } else { c_ink_70 } }
+            text={lbl}
+            lines={1}
+          />
+        </ui::Box>
+        i = i + 1
+      }
+    }}
+  />
+}
+
+fn mount_toggle(
+  parent : view::View,
+  sig : signals::Signal[Bool],
+  on_change : (Bool) -> Unit,
+) -> Unit {
+  <ui::Box
+    in={parent}
+    width={42.0}
+    height={24.0}
+    radius={12.0}
+    on_press=>{
+      let next = !sig.untracked()
+      sig.set(next)
+      on_change(next)
+    }
+    ref_view={fn(trk : view::View) -> Unit {
+      let slide = motion::Eased::new(if sig.untracked() { 1.0 } else { 0.0 })
+      trk.reacts(fn() { sig.get() }, at_start=false, fn(on) {
+        slide.go(trk, if on { 1.0 } else { 0.0 }, 170.0)
+      })
+      let _ = trk.ground(view::Live::By(fn() {
+        if sig.get() { 0xFFFFFFE6L } else { 0xFFFFFF26L }
+      }))
+      let _ = trk.box(fn(knob : view::View) -> Unit {
+        let _ = knob
+          .over(view::Live::Is(true))
+          .points(view::Live::Is(false))
+          .width(view::Live::Is(Some(20.0)))
+          .height(view::Live::Is(Some(20.0)))
+          .radius(view::Live::Is(10.0))
+          .offset(view::Live::By(fn() { (2.0 + 18.0 * slide.shown(knob), 2.0) }))
+          .ground(view::Live::By(fn() { if sig.get() { c_on_white_ink } else { c_on_white } }))
+      })
+    }}
+  />
+}
+
+fn mount_slider(
+  parent : view::View,
+  value : () -> Double,
+  on_change : (Double) -> Unit,
+  lo : Double,
+  hi : Double,
+  step : Double,
+) -> Unit {
+  let dragging = signals::signal(false)
+  let drag_val = signals::signal(signals::untracked(value))
+  let start_wx = ui::ref_new(0.0)
+  let start_v = ui::ref_new(0.0)
+  let span = hi - lo
+
+  let snap_v = fn(raw : Double) -> Double {
+    let clamped = clamp_d(raw, lo, hi)
+    if step > 0.0 {
+      let steps = ((clamped - lo) / step).round()
+      clamp_d(lo + steps * step, lo, hi)
+    } else {
+      clamped
+    }
+  }
+
+  let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let _ = inner
+      .width_share(view::Live::Is(1.0))
+      .height(view::Live::Is(Some(32.0)))
+      .on_drag(fn(d : view::Drag) -> Unit {
+        if d.w <= 1.0 || span <= 0.0 {
+          return
+        }
+        match d.kind {
+          Down => {
+            let v = snap_v(lo + span * clamp_d(d.x / d.w, 0.0, 1.0))
+            dragging.set(true)
+            drag_val.set(v)
+            start_wx.v = d.wx
+            start_v.v = v
+            on_change(v)
+          }
+          Moved => {
+            if dragging.untracked() {
+              let v = snap_v(start_v.v + span * ((d.wx - start_wx.v) / d.w))
+              if v != drag_val.untracked() {
+                drag_val.set(v)
+                on_change(v)
+              }
+            }
+          }
+          Up => { dragging.set(false) }
+          Off => { dragging.set(false) }
+        }
+      })
+
+    let frac_fn = fn() -> Double {
+      let cur = if dragging.get() { drag_val.get() } else { value() }
+      if span > 0.0 { clamp_d((cur - lo) / span, 0.0, 1.0) } else { 0.0 }
+    }
+
+    let _ = inner.box(fn(trk : view::View) -> Unit {
+      let _ = trk
+        .over(view::Live::Is(true))
+        .points(view::Live::Is(false))
+        .offset(view::Live::By(fn() {
+          let th = if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }
+          (0.0, (32.0 - th) * 0.5)
+        }))
+        .width(view::Live::By(fn() { Some(room.width()) }))
+        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }) }))
+        .radius(view::Live::Is(3.0))
+        .ground(view::Live::Is(c_track))
+        .clips(view::Live::Is(true))
+      let _ = trk.box(fn(fill : view::View) -> Unit {
+        let _ = fill
+          .width(view::Live::By(fn() { Some(room.width() * frac_fn()) }))
+          .height(view::Live::Is(Some(6.0)))
+          .radius(view::Live::Is(3.0))
+          .ground(view::Live::Is(c_track_fill))
+      })
+    })
+
+    let _ = inner.box(fn(knob : view::View) -> Unit {
+      let _ = knob
+        .over(view::Live::Is(true))
+        .points(view::Live::Is(false))
+        .width(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
+        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
+        .radius(view::Live::Is(8.0))
+        .offset(view::Live::By(fn() {
+          let sz = if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }
+          let w = room.width()
+          let cx = clamp_d(w * frac_fn(), sz * 0.5, if w > sz { w - sz * 0.5 } else { sz * 0.5 })
+          (cx - sz * 0.5, (32.0 - sz) * 0.5)
+        }))
+        .ground(view::Live::Is(c_ink))
+    })
+  })
+}
+
+fn mount_vr_seekbar(
+  parent : view::View,
+  st : PrismState,
+) -> Unit {
+  let dragging = signals::signal(false)
+  let drag_frac = signals::signal(0.0)
+  let hover_frac = signals::signal(-1.0)
+  let start_wx = ui::ref_new(0.0)
+  let start_frac = ui::ref_new(0.0)
+
+  let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+    let _ = inner
+      .width_share(view::Live::Is(1.0))
+      .height(view::Live::Is(Some(32.0)))
+      .on_pointer_moved(fn() -> Unit {
+        let w = room.width()
+        let px = pointer_x()
+        if w > 1.0 && px >= 0.0 {
+          let f = clamp_d((px - 204.0) / w, 0.0, 1.0)
+          hover_frac.set(f)
+        }
+      })
+      .on_drag(fn(d : view::Drag) -> Unit {
+        if d.w <= 1.0 {
+          return
+        }
+        match d.kind {
+          Down => {
+            let f = clamp_d(d.x / d.w, 0.0, 1.0)
+            dragging.set(true)
+            drag_frac.set(f)
+            hover_frac.set(f)
+            start_wx.v = d.wx
+            start_frac.v = f
+          }
+          Moved => {
+            if dragging.untracked() {
+              let f = clamp_d(start_frac.v + (d.wx - start_wx.v) / d.w, 0.0, 1.0)
+              drag_frac.set(f)
+              hover_frac.set(f)
+            }
+          }
+          Up => {
+            if dragging.untracked() {
+              let f = drag_frac.untracked()
+              dragging.set(false)
+              let dur = st.dur_sec.untracked()
+              if dur > 0.1 {
+                cmd_seek_abs(dur * f)
+              }
+            }
+          }
+          Off => {
+            dragging.set(false)
+          }
+        }
+      })
+
+    let active_frac = fn() -> Double {
+      if dragging.get() {
+        drag_frac.get()
+      } else {
+        let d = st.dur_sec.get()
+        if d > 0.1 { clamp_d(st.pos_sec.get() / d, 0.0, 1.0) } else { 0.0 }
+      }
+    }
+
+    let _ = inner.box(fn(trk : view::View) -> Unit {
+      let _ = trk
+        .over(view::Live::Is(true))
+        .points(view::Live::Is(false))
+        .offset(view::Live::By(fn() {
+          let th = if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }
+          (0.0, (32.0 - th) * 0.5)
+        }))
+        .width(view::Live::By(fn() { Some(room.width()) }))
+        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }) }))
+        .radius(view::Live::Is(3.0))
+        .ground(view::Live::Is(c_track))
+        .clips(view::Live::Is(true))
+      let _ = trk.box(fn(fill : view::View) -> Unit {
+        let _ = fill
+          .width(view::Live::By(fn() { Some(room.width() * active_frac()) }))
+          .height(view::Live::Is(Some(6.0)))
+          .radius(view::Live::Is(3.0))
+          .ground(view::Live::Is(c_track_fill))
+      })
+    })
+
+    let _ = inner.box(fn(knob : view::View) -> Unit {
+      let _ = knob
+        .over(view::Live::Is(true))
+        .points(view::Live::Is(false))
+        .width(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
+        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
+        .radius(view::Live::Is(8.0))
+        .offset(view::Live::By(fn() {
+          let sz = if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }
+          let w = room.width()
+          let cx = clamp_d(w * active_frac(), sz * 0.5, if w > sz { w - sz * 0.5 } else { sz * 0.5 })
+          (cx - sz * 0.5, (32.0 - sz) * 0.5)
+        }))
+        .ground(view::Live::Is(c_ink))
+    })
+
+    <ui::Show
+      in={inner}
+      when={fn() { (inner.pointed_in() || dragging.get()) && hover_frac.get() >= 0.0 && st.dur_sec.get() > 0.1 }}
+      at_once
+    >
+      <ui::Row
+        over
+        height={24.0}
+        pad_x={8.0}
+        radius={10.0}
+        bg={c_pill_bg}
+        border_color={c_border_hi}
+        border_width={1.0}
+        align={.Middle}
+        rigid
+        ref_view={fn(bub : view::View) -> Unit {
+          let _ = bub
+            .points(view::Live::Is(false))
+            .offset(view::Live::By(fn() {
+              let w = room.width()
+              let f = if dragging.get() { drag_frac.get() } else { hover_frac.get() }
+              let bx = clamp_d(w * f - 28.0, 0.0, if w > 58.0 { w - 58.0 } else { 0.0 })
+              (bx, -24.0)
+            }))
+        }}
+      >
+        <ui::Text
+          size={11.5}
+          weight={600}
+          color={c_ink}
+          text_by=>{
+            let f = if dragging.get() { drag_frac.get() } else { hover_frac.get() }
+            format_time(st.dur_sec.get() * clamp_d(f, 0.0, 1.0))
+          }
+          lines={1}
+        />
+      </ui::Row>
+    </ui::Show>
+  })
+}
+
+fn attach_card_motion(card : view::View) -> Unit {
+  let _ = motion::press_feel(card, sink_px=2.0, sink_most=0.024, hovers=false, size=(219.0, 174.0))
+  let hov = motion::Eased::new(0.0)
+  card.reacts(fn() { card.pointed_in() }, at_start=false, fn(on) {
+    hov.go(card, if on { 1.0 } else { 0.0 }, 150.0)
+  })
+  let _ = card.scale(view::Live::By(fn() { 1.0 + 0.028 * hov.shown(card) }))
+  let _ = card.box(fn(ring : view::View) -> Unit {
+    let _ = ring
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .offset(view::Live::Is((-4.0, -4.0)))
+      .width(view::Live::Is(Some(227.0)))
+      .height(view::Live::Is(Some(131.0)))
+      .radius(view::Live::Is(16.0))
+      .edge(view::Live::By(fn() {
+        let h = hov.shown(ring)
+        if h > 0.01 { (2.0, rgba_with_alpha(0xFFFFFF00L, h * 0.90)) } else { (0.0, 0x00000000L) }
+      }))
+  })
+}
+
+fn render_video_card(
+  parent : view::View,
+  item : MediaItem,
+  cur_root : signals::Signal[String],
+  is_en : signals::Signal[Bool],
+  for_recent : Bool,
+) -> Unit {
+  let card_w = 219.0
+  let thumb_h = 123.0
+  let card_h = 174.0
+  let show_prog = item.resume_sec > 10.0 && item.dur_sec > 1.0
+  <ui::Box
+    in={parent}
+    width={card_w}
+    height={card_h}
+    on_press=>{ cmd_play(item, cur_root.untracked()) }
+    ref_view={attach_card_motion}
+  >
+    <ui::Col width={card_w} gap={0.0}>
+      <ui::Box
+        width={card_w}
+        height={thumb_h}
+        radius={12.0}
+        clip
+        bg={0x161923FFL}
+        border_color={c_border_soft}
+        border_width={1.0}
+        ref_view={fn(thumb : view::View) -> Unit {
+          <ui::Image
+            in={thumb}
+            src={item.thumb_url}
+            width={card_w}
+            height={thumb_h}
+            radius={12.0}
+            cover
+            fade={false}
+            max_px={480}
+          />
+          if show_prog {
+            mount_scrim(thumb, 0.0, thumb_h - 56.0, card_w, 56.0, 0x00000000L, 0x00000099L)
+          }
+          <ui::Row
+            in={thumb}
+            over
+            x={7.0}
+            y={7.0}
+            height={20.0}
+            pad_x={7.0}
+            radius={10.0}
+            bg={0x0B0E17D6L}
+            border_color={c_border_mid}
+            border_width={1.0}
+            align={.Middle}
+            rigid
+          >
+            <ui::Text size={10.5} weight={600} color={c_ink} text={item.badge} lines={1} />
+          </ui::Row>
+          if show_prog {
+            <ui::Box
+              in={thumb}
+              over
+              x={9.0}
+              y={thumb_h - 11.0}
+              width={201.0}
+              height={3.0}
+              radius={1.5}
+              bg={0xFFFFFF44L}
+              clip
+            >
+              <ui::Box width={item_resume_width(item, 201.0)} height={3.0} radius={1.5} bg={c_ink} />
+            </ui::Box>
+          }
+        }}
+      />
+      <ui::Box height={8.0} />
+      <ui::Box width={card_w} clip>
+        <ui::Text size={14.0} weight={600} color={c_ink} text={item.name} lines={1} />
+      </ui::Box>
+      <ui::Box height={2.0} />
+      <ui::Box width={card_w} clip>
+        <ui::Text size={12.0} weight={400} color={c_ink_55} text_by=>{item_meta_label(item, for_recent, is_en.get())} lines={1} />
+      </ui::Box>
+    </ui::Col>
+  </ui::Box>
+}
+
+fn render_folder_chip(
+  parent : view::View,
+  item : MediaItem,
+  cur_root : signals::Signal[String],
+  cur_path : signals::Signal[String],
+) -> Unit {
+  let chip_w = 219.0
+  <ui::Row
+    in={parent}
+    width={chip_w}
+    height={44.0}
+    pad_x={12.0}
+    gap={8.0}
+    radius={12.0}
+    align={.Middle}
+    rigid
+    on_press=>{
+      cur_path.set(item.rel_path)
+      cmd_list(cur_root.untracked(), item.rel_path)
+    }
+    ref_view={fn(chip : view::View) -> Unit {
+      let _ = motion::press_feel(chip, sink_px=1.5, sink_most=0.02, hovers=false, size=(chip_w, 44.0))
+      let _ = chip
+        .ground(view::Live::By(fn() {
+          if chip.pointed_in() { c_fill_16 } else { c_fill_08 }
+        }))
+        .edge(view::Live::By(fn() {
+          (1.0, if chip.pointed_in() { c_border_hi } else { c_border_soft })
+        }))
+    }}
+  >
+    <ui::Box
+      width={18.0}
+      height={18.0}
+      center
+      ref_view={fn(ic : view::View) -> Unit {
+        let _ = kit::icon(ic, .Folder, size=17.0, stroke_width=1.7, color=view::Live::Is(c_ink_80))
+      }}
+    />
+    <ui::Box grow={1.0} clip>
+      <ui::Text size={13.0} weight={600} color={c_ink} text={item.name} lines={1} />
+    </ui::Box>
+    <ui::Row height={20.0} pad_x={7.0} radius={10.0} bg={c_fill_12} align={.Middle} rigid>
+      <ui::Text size={11.0} weight={500} color={c_ink_70} text="\{item.parts} 部" lines={1} />
+    </ui::Row>
+  </ui::Row>
+}
+
+fn render_sidebar_item(
+  parent : view::View,
+  tab : RootTab,
+  st : PrismState,
+  icon_paths : Array[String],
+) -> Unit {
+  let tid = tab.id
+  <ui::Row
+    in={parent}
+    width={168.0}
+    height={38.0}
+    pad_x={12.0}
+    gap={9.0}
+    radius={11.0}
+    align={.Middle}
+    rigid
+    on_press=>{
+      if st.cur_root.untracked() == tid && st.cur_path.untracked().length() == 0 {
+        return
+      }
+      st.cur_root.set(tid)
+      st.cur_path.set("")
+      if !is_pc_source(tid) {
+        set_int_if(st.view_mode, 0)
+      }
+      cmd_list(tid, "")
+    }
+    ref_view={fn(row : view::View) -> Unit {
+      let _ = row
+        .ground(view::Live::By(fn() {
+          if st.cur_root.get() == tid {
+            c_fill_16
+          } else if row.pointed_in() {
+            c_fill_08
+          } else {
+            0x00000000L
+          }
+        }))
+        .edge(view::Live::By(fn() {
+          if st.cur_root.get() == tid { (1.0, c_border_mid) } else { (0.0, 0x00000000L) }
+        }))
+    }}
+  >
+    <ui::Box
+      width={16.0}
+      height={16.0}
+      center
+      ref_view={fn(iv : view::View) -> Unit {
+        let _ = kit::svg_icon_paths(
+          iv,
+          icon_paths,
+          size=15.5,
+          stroke_width=1.7,
+          color=view::Live::By(fn() { if st.cur_root.get() == tid { c_ink } else { c_ink_55 } }),
+        )
+      }}
+    />
+    <ui::Box grow={1.0} clip>
+      <ui::Text
+        size={13.5}
+        weight={600}
+        color_by=>{ if st.cur_root.get() == tid { c_ink } else { c_ink_70 } }
+        text={tab.label}
+        lines={1}
+      />
+    </ui::Box>
+    <ui::Text
+      size={12.0}
+      weight={500}
+      color_by=>{ if st.cur_root.get() == tid { c_ink_80 } else { c_ink_45 } }
+      text={if tab.count > 0 { "\{tab.count}" } else { "" }}
+      lines={1}
+    />
+  </ui::Row>
+}
+
+pub struct PrismState {
+  pub server_online : signals::Signal[Bool]
+  pub pc_conn_state : signals::Signal[Int]
+  pub conn_info_raw : signals::Signal[String]
+  pub status_msg : signals::Signal[String]
+  pub roots_raw : signals::Signal[String]
+  pub cur_root : signals::Signal[String]
+  pub cur_path : signals::Signal[String]
+  pub view_mode : signals::Signal[Int]
+  pub filter_mode : signals::Signal[Int]
+  pub recent_raw : signals::Signal[String]
+  pub items_raw : signals::Signal[String]
+  pub in_player : signals::Signal[Bool]
+  pub hud_open : signals::Signal[Bool]
+  pub popover_open : signals::Signal[Bool]
+  pub playing : signals::Signal[Bool]
+  pub pos_sec : signals::Signal[Double]
+  pub dur_sec : signals::Signal[Double]
+  pub proj : signals::Signal[Int]
+  pub stereo : signals::Signal[Int]
+  pub proj_auto : signals::Signal[Bool]
+  pub swap_eyes : signals::Signal[Bool]
+  pub force_mono : signals::Signal[Bool]
+  pub pitch : signals::Signal[Double]
+  pub distance : signals::Signal[Double]
+  pub hz_mode : signals::Signal[Int]
+  pub actual_hz : signals::Signal[Int]
+  pub now_title : signals::Signal[String]
+  pub part_label : signals::Signal[String]
+  pub diag_line : signals::Signal[String]
+  pub stutter_short : signals::Signal[String]
+  pub stutter_pill : signals::Signal[String]
+  pub show_restart_hint : signals::Signal[Bool]
+  pub scrub_active : signals::Signal[Bool]
+  pub scrub_target_sec : signals::Signal[Double]
+  pub lang_mode : signals::Signal[Int]
+  pub is_en : signals::Signal[Bool]
+  pub popover_tab : signals::Signal[Int]
+  pub sub_enabled : signals::Signal[Bool]
+  pub sub_track_idx : signals::Signal[Int]
+  pub sub_dist : signals::Signal[Double]
+  pub sub_height_deg : signals::Signal[Double]
+  pub sub_scale : signals::Signal[Double]
+  pub sub_offset_sec : signals::Signal[Double]
+  pub sub_job_progress : signals::Signal[Int]
+  pub sub_ai_ready : signals::Signal[Bool]
+  pub sub_tracks_raw : signals::Signal[String]
+  pub sub_job_msg : signals::Signal[String]
+}
+
+fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
+  let card_bg : Int64 = 0x171B26FFL
+  let green_bg : Int64 = 0x34D39922L
+  let green_bd : Int64 = 0x34D39955L
+  let green_ink : Int64 = 0x9BF2CFFFL
+  <ui::Col in={parent} gap={16.0} ref_view={fn(col : view::View) -> Unit {
+    let _ = col.padding(view::Live::Is((24.0, 20.0, 24.0, 44.0)))
+  }}>
+    <ui::Col
+      width={691.0}
+      pad={18.0}
+      gap={14.0}
+      radius={16.0}
+      bg={card_bg}
+      border_color={c_border_soft}
+      border_width={1.0}
+    >
+      <ui::Row align={.Middle} rigid>
+        <ui::Col gap={2.0}>
+          <ui::Text size={15.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "PC 媒体服务连接状态", "PC Media Server Status")} lines={1} />
+          <ui::Text size={12.0} weight={400} color={c_ink_55} text_by=>{tr(st.is_en.get(), "局域网内自动发现并连接电脑端 PrismVR Server", "Auto-discovers and connects to PrismVR Server on your LAN")} lines={1} />
+        </ui::Col>
+        <ui::Spacer />
+        <ui::Row
+          height={26.0}
+          pad_x={10.0}
+          gap={7.0}
+          radius={13.0}
+          align={.Middle}
+          rigid
+          ref_view={fn(pill : view::View) -> Unit {
+            let _ = pill
+              .ground(view::Live::By(fn() {
+                if st.pc_conn_state.get() == 1 { green_bg } else { c_amber_bg }
+              }))
+              .edge(view::Live::By(fn() {
+                (1.0, if st.pc_conn_state.get() == 1 { green_bd } else { c_amber_stroke })
+              }))
+          }}
+        >
+          <ui::Box
+            width={7.0}
+            height={7.0}
+            radius={3.5}
+            ref_view={fn(d : view::View) -> Unit {
+              let _ = d.ground(view::Live::By(fn() {
+                if st.pc_conn_state.get() == 1 { c_green } else { c_amber }
+              }))
+            }}
+          />
+          <ui::Text
+            size={12.0}
+            weight={600}
+            color_by=>{ if st.pc_conn_state.get() == 1 { green_ink } else { c_amber_ink } }
+            text_by=>{
+              let en = st.is_en.get()
+              let cs = st.pc_conn_state.get()
+              let ci = parse_conn_info(st.conn_info_raw.get())
+              if cs == 1 {
+                if ci.ping_ms > 0 {
+                  if en { "Connected · \{ci.ping_ms} ms" } else { "已连接 · \{ci.ping_ms} ms" }
+                } else {
+                  tr(en, "已连接", "Connected")
+                }
+              } else if cs == 2 {
+                tr(en, "正在搜索...", "Searching...")
+              } else {
+                tr(en, "未连接", "Offline")
+              }
+            }
+            lines={1}
+          />
+        </ui::Row>
+      </ui::Row>
+
+      <ui::Box height={1.0} bg={c_border_soft} />
+
+      <ui::Row gap={14.0} rigid>
+        <ui::Col width={320.0} gap={4.0}>
+          <ui::Text size={11.5} weight={500} color={c_ink_45} text_by=>{tr(st.is_en.get(), "服务端主机", "Server Host")} lines={1} />
+          <ui::Text
+            size={14.0}
+            weight={600}
+            color={c_ink}
+            text_by=>{
+              let ci = parse_conn_info(st.conn_info_raw.get())
+              if st.pc_conn_state.get() == 1 && ci.server_name.length() > 0 { ci.server_name } else { "--" }
+            }
+            lines={1}
+          />
+        </ui::Col>
+        <ui::Col grow={1.0} gap={4.0}>
+          <ui::Text size={11.5} weight={500} color={c_ink_45} text_by=>{tr(st.is_en.get(), "服务地址", "Server URL")} lines={1} />
+          <ui::Text
+            size={14.0}
+            weight={600}
+            color={c_ink}
+            text_by=>{
+              let ci = parse_conn_info(st.conn_info_raw.get())
+              if ci.server_url.length() > 0 { ci.server_url } else { tr(st.is_en.get(), "未发现局域网服务端", "No LAN server discovered") }
+            }
+            lines={1}
+          />
+        </ui::Col>
+      </ui::Row>
+
+      <ui::Row gap={14.0} rigid>
+        <ui::Col width={320.0} gap={4.0}>
+          <ui::Text size={11.5} weight={500} color={c_ink_45} text_by=>{tr(st.is_en.get(), "连接方式", "Discovery")} lines={1} />
+          <ui::Text
+            size={13.5}
+            weight={500}
+            color={c_ink_80}
+            text_by=>{ parse_conn_info(st.conn_info_raw.get()).method }
+            lines={1}
+          />
+        </ui::Col>
+        <ui::Col grow={1.0} gap={4.0}>
+          <ui::Text size={11.5} weight={500} color={c_ink_45} text_by=>{tr(st.is_en.get(), "媒体库统计", "Library")} lines={1} />
+          <ui::Text
+            size={13.5}
+            weight={500}
+            color={c_ink_80}
+            text_by=>{
+              let ci = parse_conn_info(st.conn_info_raw.get())
+              if st.is_en.get() { "PC \{ci.pc_count} · Local \{ci.local_count}" } else { "PC \{ci.pc_count} 部 · 本机 \{ci.local_count} 部" }
+            }
+            lines={1}
+          />
+        </ui::Col>
+      </ui::Row>
+
+      <ui::Show when={fn() { st.pc_conn_state.get() == 0 && parse_conn_info(st.conn_info_raw.get()).error_msg.length() > 0 }} at_once>
+        <ui::Row pad_x={12.0} pad_y={8.0} radius={10.0} bg={c_amber_bg} border_color={c_amber_stroke} border_width={1.0}>
+          <ui::Text size={12.5} weight={500} color={c_amber_ink} text_by=>{ parse_conn_info(st.conn_info_raw.get()).error_msg } lines={1} />
+        </ui::Row>
+      </ui::Show>
+
+      <ui::Row gap={10.0} align={.Middle} rigid>
+        <ui::Row
+          height={34.0}
+          pad_x={16.0}
+          radius={17.0}
+          bg={c_on_white}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_refresh() }
+          ref_view={fn(b : view::View) -> Unit {
+            let _ = motion::press_feel(b, size=(140.0, 34.0))
+          }}
+        >
+          <ui::Text size={13.0} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "重新搜索并连接", "Reconnect")} lines={1} />
+        </ui::Row>
+
+        <ui::Row
+          height={34.0}
+          pad_x={14.0}
+          radius={17.0}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_rescan_all() }
+          ref_view={fn(b : view::View) -> Unit {
+            let _ = motion::press_feel(b, size=(110.0, 34.0))
+            let _ = b
+              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
+              .edge(view::Live::Is((1.0, c_border_soft)))
+          }}
+        >
+          <ui::Text size={13.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "刷新媒体库", "Refresh Library")} lines={1} />
+        </ui::Row>
+
+        <ui::Row
+          height={34.0}
+          pad_x={14.0}
+          radius={17.0}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_scan_dlna() }
+          ref_view={fn(b : view::View) -> Unit {
+            let _ = motion::press_feel(b, size=(118.0, 34.0))
+            let _ = b
+              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
+              .edge(view::Live::Is((1.0, c_border_soft)))
+          }}
+        >
+          <ui::Text size={13.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描 DLNA", "Scan DLNA")} lines={1} />
+        </ui::Row>
+
+        <ui::Spacer />
+        <ui::Text
+          size={11.5}
+          weight={400}
+          color={c_ink_45}
+          text_by=>{
+            let ci = parse_conn_info(st.conn_info_raw.get())
+            if st.is_en.get() {
+              "SMB/WebDAV/Jellyfin/DLNA: \{ci.net_count} source(s)"
+            } else {
+              "网络协议源（SMB/WebDAV/DLNA/Jellyfin）：\{ci.net_count} 个"
+            }
+          }
+          lines={1}
+        />
+      </ui::Row>
+    </ui::Col>
+
+    <ui::Col
+      width={691.0}
+      pad={18.0}
+      gap={12.0}
+      radius={16.0}
+      bg={card_bg}
+      border_color={c_border_soft}
+      border_width={1.0}
+    >
+      <ui::Text size={15.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "默认播放与界面偏好", "Playback & Language Preferences")} lines={1} />
+      <ui::Box height={1.0} bg={c_border_soft} />
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Col width={340.0} gap={2.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "界面语言", "Language")} lines={1} />
+          <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "自动跟随头显系统语言，或手动切换中 / 英", "Follows system language or switch manually")} lines={1} />
+        </ui::Col>
+        <ui::Spacer />
+        <ui::Box ref_view={fn(lr : view::View) -> Unit {
+          mount_segmented_dyn(
+            lr,
+            ["自动", "中文", "English"],
+            ["Auto", "中文", "English"],
+            st.is_en,
+            fn() { st.lang_mode.get() },
+            fn(i : Int) -> Unit {
+              st.lang_mode.set(i)
+              if i == 1 { st.is_en.set(false) } else if i == 2 { st.is_en.set(true) }
+              cmd_set_lang_mode(i)
+            },
+            270.0,
+            34.0,
+            12.0,
+          )
+        }} />
+      </ui::Row>
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Col width={240.0} gap={2.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "默认刷新率", "Refresh Rate")} lines={1} />
+          <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "自动档按影片帧率匹配 72 / 90 / 120Hz", "Auto matches video FPS to 72 / 90 / 120Hz")} lines={1} />
+        </ui::Col>
+        <ui::Spacer />
+        <ui::Box ref_view={fn(hr : view::View) -> Unit {
+          mount_segmented_dyn(
+            hr,
+            ["自动", "72Hz", "90Hz", "120Hz"],
+            ["Auto", "72Hz", "90Hz", "120Hz"],
+            st.is_en,
+            fn() { hz_index(st.hz_mode.get()) },
+            fn(i : Int) -> Unit {
+              let m = if i == 1 { 72 } else if i == 2 { 90 } else if i == 3 { 120 } else { 0 }
+              st.hz_mode.set(m)
+              cmd_set_hz(m.to_double())
+            },
+            320.0,
+            34.0,
+            12.0,
+          )
+        }} />
+      </ui::Row>
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Col width={360.0} gap={2.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "默认关闭 3D（2D 模式观看）", "Force 2D (Disable Stereo 3D)")} lines={1} />
+          <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "以单眼无视差方式播放 VR180 / 3D 影片，减轻眼疲劳", "Plays VR180 / 3D in mono to reduce eye strain")} lines={1} />
+        </ui::Col>
+        <ui::Spacer />
+        <ui::Box ref_view={fn(mt : view::View) -> Unit {
+          mount_toggle(mt, st.force_mono, fn(v : Bool) -> Unit { cmd_set_force_mono(v) })
+        }} />
+      </ui::Row>
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Box width={132.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "默认画面仰角", "Default Pitch")} lines={1} />
+        </ui::Box>
+        <ui::Box grow={1.0} ref_view={fn(ps : view::View) -> Unit {
+          mount_slider(
+            ps,
+            fn() { st.pitch.get() },
+            fn(v : Double) -> Unit {
+              st.pitch.set(v)
+              cmd_set_pitch(v)
+            },
+            -60.0,
+            70.0,
+            1.0,
+          )
+        }} />
+        <ui::Row width={48.0} along={.End} rigid>
+          <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_pitch(st.pitch.get())} lines={1} />
+        </ui::Row>
+        <ui::Box width={10.0} />
+        <ui::Box
+          width={48.0}
+          height={28.0}
+          radius={14.0}
+          center
+          on_press=>{
+            st.pitch.set(0.0)
+            cmd_set_pitch(0.0)
+          }
+          ref_view={fn(rb : view::View) -> Unit {
+            let _ = motion::press_feel(rb, size=(48.0, 28.0))
+            let _ = rb.ground(view::Live::By(fn() {
+              if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
+            }))
+          }}
+        >
+          <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Reset")} lines={1} />
+        </ui::Box>
+      </ui::Row>
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Box width={132.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "2D 巨幕距离", "2D Screen Dist")} lines={1} />
+        </ui::Box>
+        <ui::Box grow={1.0} ref_view={fn(ds : view::View) -> Unit {
+          mount_slider(
+            ds,
+            fn() { st.distance.get() },
+            fn(v : Double) -> Unit {
+              st.distance.set(v)
+              cmd_set_distance(v)
+            },
+            1.2,
+            4.5,
+            0.1,
+          )
+        }} />
+        <ui::Row width={48.0} along={.End} rigid>
+          <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.distance.get())} lines={1} />
+        </ui::Row>
+        <ui::Box width={58.0} />
+      </ui::Row>
+
+      <ui::Row align={.Middle} rigid>
+        <ui::Col gap={2.0}>
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "窗口位置与视角", "Recenter View")} lines={1} />
+          <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "将片库窗口回到当前头显正前方舒适高度（长按摇杆亦可重置）", "Places library in front of you (or long-press thumbstick)")} lines={1} />
+        </ui::Col>
+        <ui::Spacer />
+        <ui::Row
+          height={32.0}
+          pad_x={14.0}
+          radius={16.0}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_recenter() }
+          ref_view={fn(b : view::View) -> Unit {
+            let _ = motion::press_feel(b, size=(100.0, 32.0))
+            let _ = b
+              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
+              .edge(view::Live::Is((1.0, c_border_soft)))
+          }}
+        >
+          <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "立即居中", "Recenter")} lines={1} />
+        </ui::Row>
+      </ui::Row>
+    </ui::Col>
+
+    <ui::Row
+      width={691.0}
+      pad={18.0}
+      radius={16.0}
+      bg={card_bg}
+      border_color={c_border_soft}
+      border_width={1.0}
+      align={.Middle}
+      rigid
+    >
+      <ui::Col gap={3.0}>
+        <ui::Text size={14.0} weight={600} color={c_ink} text="PrismVR v0.3 · Meta Quest 3" lines={1} />
+        <ui::Text
+          size={12.0}
+          weight={400}
+          color={c_ink_55}
+          text_by=>{
+            let ci = parse_conn_info(st.conn_info_raw.get())
+            if st.is_en.get() {
+              "OpenXR + Media3 + Invar GLES3  ·  \{st.actual_hz.get()} Hz  ·  Local \{ci.local_count}"
+            } else {
+              "OpenXR + Media3 + Invar GLES3  ·  当前 \{st.actual_hz.get()} Hz  ·  本机 \{ci.local_count} 部"
+            }
+          }
+          lines={1}
+        />
+      </ui::Col>
+      <ui::Spacer />
+      <ui::Row
+        height={32.0}
+        pad_x={14.0}
+        radius={16.0}
+        align={.Middle}
+        rigid
+        on_press=>{ cmd_rescan_local() }
+        ref_view={fn(b : view::View) -> Unit {
+          let _ = motion::press_feel(b, size=(116.0, 32.0))
+          let _ = b
+            .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
+            .edge(view::Live::Is((1.0, c_border_soft)))
+        }}
+      >
+        <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描本机视频", "Scan Local")} lines={1} />
+      </ui::Row>
+    </ui::Row>
+  </ui::Col>
+}
+
+pub fn build_app(root : view::View) -> Unit {
+  let st = PrismState::{
+    server_online: signals::signal(true),
+    pc_conn_state: signals::signal(2),
+    conn_info_raw: signals::signal(""),
+    status_msg: signals::signal("正在连接 PC 媒体服务器..."),
+    roots_raw: signals::signal("all\t全部视频\t0\nrecent\t最近观看\t0\nlocal\t本机\t0"),
+    cur_root: signals::signal("all"),
+    cur_path: signals::signal(""),
+    view_mode: signals::signal(0),
+    filter_mode: signals::signal(0),
+    recent_raw: signals::signal(""),
+    items_raw: signals::signal(""),
+    in_player: signals::signal(false),
+    hud_open: signals::signal(true),
+    popover_open: signals::signal(false),
+    playing: signals::signal(false),
+    pos_sec: signals::signal(0.0),
+    dur_sec: signals::signal(0.0),
+    proj: signals::signal(1),
+    stereo: signals::signal(1),
+    proj_auto: signals::signal(true),
+    swap_eyes: signals::signal(false),
+    force_mono: signals::signal(false),
+    pitch: signals::signal(0.0),
+    distance: signals::signal(2.4),
+    hz_mode: signals::signal(0),
+    actual_hz: signals::signal(120),
+    now_title: signals::signal(""),
+    part_label: signals::signal(""),
+    diag_line: signals::signal(""),
+    stutter_short: signals::signal(""),
+    stutter_pill: signals::signal(""),
+    show_restart_hint: signals::signal(false),
+    scrub_active: signals::signal(false),
+    scrub_target_sec: signals::signal(0.0),
+    lang_mode: signals::signal(0),
+    is_en: signals::signal(false),
+    popover_tab: signals::signal(0),
+    sub_enabled: signals::signal(true),
+    sub_track_idx: signals::signal(-1),
+    sub_dist: signals::signal(1.35),
+    sub_height_deg: signals::signal(-16.0),
+    sub_scale: signals::signal(1.0),
+    sub_offset_sec: signals::signal(0.0),
+    sub_job_progress: signals::signal(-1),
+    sub_ai_ready: signals::signal(false),
+    sub_tracks_raw: signals::signal(""),
+    sub_job_msg: signals::signal(""),
+  }
+
+  let snap = FixedArray::make(30, 0.0)
+  let last_gen = signals::signal(-1)
+
+  let _ = ui::on_before_frame(fn() -> Unit {
+    let g = state_gen()
+    if g != last_gen.untracked() {
+      last_gen.set(g)
+      state_snapshot(snap)
+      set_bool_if(st.server_online, snap[0] > 0.5)
+      set_bool_if(st.in_player, snap[1] > 0.5)
+      set_bool_if(st.playing, snap[2] > 0.5)
+      set_double_if(st.pos_sec, snap[3])
+      set_double_if(st.dur_sec, snap[4])
+      set_int_if(st.proj, snap[5].to_int())
+      set_int_if(st.stereo, snap[6].to_int())
+      set_double_if(st.distance, snap[7])
+      set_double_if(st.pitch, snap[8])
+      set_bool_if(st.swap_eyes, snap[9] > 0.5)
+      set_int_if(st.actual_hz, snap[10].to_int())
+      set_bool_if(st.hud_open, snap[11] > 0.5)
+      set_bool_if(st.show_restart_hint, snap[12] > 0.5)
+      set_bool_if(st.popover_open, snap[13] > 0.5)
+      set_bool_if(st.scrub_active, snap[14] > 0.5)
+      set_double_if(st.scrub_target_sec, snap[15])
+      set_bool_if(st.force_mono, snap[16] > 0.5)
+      set_int_if(st.view_mode, snap[17].to_int())
+      set_int_if(st.pc_conn_state, snap[18].to_int())
+      set_int_if(st.hz_mode, snap[19].to_int())
+      set_int_if(st.lang_mode, snap[20].to_int())
+      set_bool_if(st.is_en, snap[21] > 0.5)
+      set_bool_if(st.sub_enabled, snap[22] > 0.5)
+      set_int_if(st.sub_track_idx, snap[23].to_int())
+      set_double_if(st.sub_dist, snap[24])
+      set_double_if(st.sub_height_deg, snap[25])
+      set_double_if(st.sub_scale, snap[26])
+      set_double_if(st.sub_offset_sec, snap[27])
+      set_int_if(st.sub_job_progress, snap[28].to_int())
+      set_bool_if(st.sub_ai_ready, snap[29] > 0.5)
+
+      set_str_if(st.status_msg, state_text(1))
+      let r_raw = state_text(2)
+      if r_raw.length() > 0 { set_str_if(st.roots_raw, r_raw) }
+      let active_r = state_text(3)
+      if active_r.length() > 0 { set_str_if(st.cur_root, active_r) }
+      set_str_if(st.cur_path, state_text(4))
+      set_str_if(st.now_title, state_text(5))
+      set_str_if(st.items_raw, state_text(6))
+      set_str_if(st.recent_raw, state_text(7))
+      set_str_if(st.part_label, state_text(8))
+      set_str_if(st.diag_line, state_text(9))
+      set_str_if(st.stutter_short, state_text(10))
+      set_str_if(st.stutter_pill, state_text(11))
+      set_str_if(st.conn_info_raw, state_text(12))
+      set_str_if(st.sub_tracks_raw, state_text(13))
+      set_str_if(st.sub_job_msg, state_text(14))
+    }
+  })
+
+  build_prism_view(root, st)
+}
+
+pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
+  let _ = root.ground(view::Live::Is(0x00000000L))
+
+  let ic_sliders = [
+    "M 4 8 H 13",
+    "M 17 8 H 20",
+    "M 4 16 H 7",
+    "M 11 16 H 20",
+    "M 17 8 A 2 2 0 1 0 13 8 A 2 2 0 1 0 17 8 Z",
+    "M 11 16 A 2 2 0 1 0 7 16 A 2 2 0 1 0 11 16 Z",
+  ]
+  let ic_cc = [
+    "M 4 6 H 20 A 2 2 0 0 1 22 8 V 16 A 2 2 0 0 1 20 18 H 4 A 2 2 0 0 1 2 16 V 8 A 2 2 0 0 1 4 6 Z",
+    "M 6 13 H 12",
+    "M 14 13 H 18",
+    "M 6 15.5 H 10",
+    "M 12 15.5 H 18",
+  ]
+  let ic_grid = [
+    "M 4.5 4.5 H 10.5 V 10.5 H 4.5 Z",
+    "M 13.5 4.5 H 19.5 V 10.5 H 13.5 Z",
+    "M 4.5 13.5 H 10.5 V 19.5 H 4.5 Z",
+    "M 13.5 13.5 H 19.5 V 19.5 H 13.5 Z",
+  ]
+  let ic_clock = [
+    "M 12 4 A 8 8 0 1 0 12 20 A 8 8 0 1 0 12 4 Z",
+    "M 12 8 V 12 L 15 14",
+  ]
+  let ic_folder = [
+    "M 3 7 A 2 2 0 0 1 5 5 H 9 L 11 7 H 19 A 2 2 0 0 1 21 9 V 17 A 2 2 0 0 1 19 19 H 5 A 2 2 0 0 1 3 17 Z",
+  ]
+  let ic_headset = [
+    "M 4 9 A 2 2 0 0 1 6 7 H 18 A 2 2 0 0 1 20 9 V 15 A 2 2 0 0 1 18 17 H 14 L 12 14.5 L 10 17 H 6 A 2 2 0 0 1 4 15 Z",
+  ]
+  let ic_restart = ["M 4 12 A 8 8 0 1 0 6.34 6.34", "M 6 3.5 V 7.5 H 10"]
+  let ic_hide = ["M 6 9 L 12 15 L 18 9"]
+  let ic_logo = [
+    "M 10 4 L 17 18 H 3 Z",
+    "M 1 12.5 L 6.6 11",
+    "M 13.6 11 L 23 7.5",
+    "M 14.2 12.3 L 23 12",
+    "M 14.8 13.6 L 23 16.5",
+  ]
+  let ic_pause = "M 7 5 H 10.5 V 19 H 7 Z M 13.5 5 H 17 V 19 H 13.5 Z"
+  let ic_play = "M 8 5 L 19 12 L 8 19 Z"
+
+  <ui::Show in={root} when={fn() { !st.in_player.get() }}>
+    <ui::Box
+      over
+      x={0.0}
+      y={0.0}
+      width={960.0}
+      height={600.0}
+      pad={12.0}
+      ref_view={fn(lib_wrap : view::View) -> Unit {
+        let p = motion::presence_in(
+          lib_wrap,
+          motion::tween(240.0, ease=.Out),
+          exit=motion::tween(180.0, ease=.InOut),
+          carries=true,
+        )
+        let _ = lib_wrap
+          .alpha(view::Live::By(fn() { p() }))
+          .scale(view::Live::By(fn() { 0.94 + 0.06 * p() }))
+      }}
+    >
+      <ui::Box
+        width={936.0}
+        height={576.0}
+        radius={28.0}
+        bg={c_panel_bg}
+        border_color={c_border_mid}
+        border_width={1.0}
+        clip
+        ref_view={fn(panel : view::View) -> Unit {
+          let _ = panel
+            .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
+            .shadow_outside(view::Live::Is(true))
+
+          let lib_scroll = view::Scroll::new()
+          panel.reacts(fn() { (st.cur_root.get(), st.cur_path.get(), st.view_mode.get(), st.filter_mode.get()) }, at_start=false, fn(_t) {
+            lib_scroll.put(0.0)
+          })
+
+          <ui::Row in={panel} width={936.0} height={576.0} gap={0.0} rigid>
+            <ui::Col width={196.0} height={576.0} bg={c_sidebar_bg} pad_x={14.0} pad_y={22.0} gap={4.0}>
+              <ui::Row height={30.0} pad_x={10.0} align={.Middle} gap={9.0} rigid>
+                <ui::Box
+                  width={20.0}
+                  height={20.0}
+                  center
+                  ref_view={fn(lv : view::View) -> Unit {
+                    let _ = kit::svg_icon_paths(lv, ic_logo, size=20.0, stroke_width=1.7, color=view::Live::Is(c_ink))
+                  }}
+                />
+                <ui::Text size={17.0} weight={700} color={c_ink} text="PrismVR" lines={1} />
+              </ui::Row>
+
+              <ui::Box height={10.0} />
+
+              <ui::Col gap={4.0} ref_view={fn(top_nav : view::View) -> Unit {
+                top_nav.each_of(fn() {
+                  let all = parse_roots(st.roots_raw.get())
+                  let out : Array[RootTab] = []
+                  let mut i = 0
+                  while i < all.length() {
+                    if all[i].id == "all" || all[i].id == "recent" {
+                      out.push(all[i])
+                    }
+                    i = i + 1
+                  }
+                  out
+                }, fn(slot : view::View, tab : RootTab) -> Unit {
+                  let ic = if tab.id == "recent" { ic_clock } else { ic_grid }
+                  render_sidebar_item(slot, tab, st, ic)
+                }, at_once=true)
+              }} />
+
+              <ui::Box height={10.0} />
+              <ui::Box height={1.0} bg={c_border_soft} />
+              <ui::Box height={10.0} />
+
+              <ui::Row pad_x={10.0} height={18.0} align={.Middle} rigid>
+                <ui::Text size={11.0} weight={600} color={c_ink_45} text_by=>{tr(st.is_en.get(), "来源目录", "SOURCES")} lines={1} />
+              </ui::Row>
+
+              <ui::Col gap={4.0} ref_view={fn(src_nav : view::View) -> Unit {
+                src_nav.each_of(fn() {
+                  let all = parse_roots(st.roots_raw.get())
+                  let out : Array[RootTab] = []
+                  let mut i = 0
+                  while i < all.length() {
+                    if all[i].id != "all" && all[i].id != "recent" {
+                      out.push(all[i])
+                    }
+                    i = i + 1
+                  }
+                  out
+                }, fn(slot : view::View, tab : RootTab) -> Unit {
+                  let ic = if tab.id == "local" { ic_headset } else { ic_folder }
+                  render_sidebar_item(slot, tab, st, ic)
+                }, at_once=true)
+              }} />
+
+              <ui::Spacer />
+
+              <ui::Box height={1.0} bg={c_border_soft} />
+              <ui::Box height={6.0} />
+
+              <ui::Row
+                width={168.0}
+                height={38.0}
+                pad_x={12.0}
+                gap={10.0}
+                radius={10.0}
+                align={.Middle}
+                rigid
+                on_press=>{
+                  if st.cur_root.untracked() != "settings" {
+                    st.cur_root.set("settings")
+                    st.cur_path.set("")
+                    cmd_list("settings", "")
+                  }
+                }
+                ref_view={fn(row : view::View) -> Unit {
+                  let _ = row.ground(view::Live::By(fn() {
+                    if st.cur_root.get() == "settings" {
+                      c_fill_16
+                    } else if row.pointed_in() {
+                      c_fill_08
+                    } else {
+                      0x00000000L
+                    }
+                  }))
+                }}
+              >
+                <ui::Box width={16.0} height={16.0} center ref_view={fn(iv : view::View) -> Unit {
+                  let _ = kit::svg_icon_paths(
+                    iv,
+                    ic_sliders,
+                    size=16.0,
+                    stroke_width=1.7,
+                    color=view::Live::By(fn() { if st.cur_root.get() == "settings" { c_ink } else { c_ink_55 } }),
+                  )
+                }} />
+                <ui::Text
+                  size={13.5}
+                  weight={600}
+                  color_by=>{ if st.cur_root.get() == "settings" { c_ink } else { c_ink_70 } }
+                  text_by=>{tr(st.is_en.get(), "设置", "Settings")}
+                  lines={1}
+                />
+              </ui::Row>
+
+              <ui::Box height={4.0} />
+
+              <ui::Row
+                width={168.0}
+                height={46.0}
+                pad_x={11.0}
+                gap={8.0}
+                radius={11.0}
+                align={.Middle}
+                rigid
+                on_press=>{
+                  if st.cur_root.untracked() != "settings" {
+                    st.cur_root.set("settings")
+                    st.cur_path.set("")
+                    cmd_list("settings", "")
+                  }
+                }
+                ref_view={fn(conn_btn : view::View) -> Unit {
+                  let _ = conn_btn
+                    .ground(view::Live::By(fn() {
+                      if conn_btn.pointed_in() { c_fill_16 } else { c_fill_06 }
+                    }))
+                    .edge(view::Live::By(fn() {
+                      (1.0, if st.cur_root.get() == "settings" { c_border_hi } else { c_border_soft })
+                    }))
+                }}
+              >
+                <ui::Box
+                  width={7.0}
+                  height={7.0}
+                  radius={3.5}
+                  ref_view={fn(dot : view::View) -> Unit {
+                    let _ = dot.ground(view::Live::By(fn() {
+                      if st.pc_conn_state.get() == 1 { c_green } else { c_amber }
+                    }))
+                  }}
+                />
+                <ui::Col grow={1.0} gap={1.0}>
+                  <ui::Text
+                    size={12.0}
+                    weight={600}
+                    color={c_ink_80}
+                    text_by=>{
+                      let en = st.is_en.get()
+                      let cs = st.pc_conn_state.get()
+                      if cs == 1 { tr(en, "PC 服务在线", "PC Online") }
+                      else if cs == 2 { tr(en, "搜索服务中...", "Searching...") }
+                      else { tr(en, "PC 未连接", "PC Offline") }
+                    }
+                    lines={1}
+                  />
+                  <ui::Box width={114.0} clip>
+                    <ui::Text
+                      size={10.5}
+                      weight={400}
+                      color={c_ink_45}
+                      text_by=>{
+                        let en = st.is_en.get()
+                        let cs = st.pc_conn_state.get()
+                        let ci = parse_conn_info(st.conn_info_raw.get())
+                        if cs == 1 && ci.server_name.length() > 0 {
+                          if ci.ping_ms > 0 { "\{ci.server_name} · \{ci.ping_ms}ms" } else { ci.server_name }
+                        } else {
+                          tr(en, "点击查看连接状态", "View connection")
+                        }
+                      }
+                      lines={1}
+                    />
+                  </ui::Box>
+                </ui::Col>
+                <ui::Text size={13.0} weight={500} color={c_ink_45} text="›" lines={1} />
+              </ui::Row>
+            </ui::Col>
+
+            <ui::Box width={1.0} height={576.0} bg={c_border_soft} />
+
+            <ui::Col width={739.0} height={576.0} gap={0.0}>
+              <ui::Row width={739.0} height={64.0} pad_x={24.0} align={.Middle} gap={10.0} rigid>
+                <ui::Show when={fn() { st.cur_path.get().length() == 0 }} at_once>
+                  <ui::Row align={.Middle} gap={8.0} rigid>
+                    <ui::Text
+                      size={18.0}
+                      weight={700}
+                      color={c_ink}
+                      text_by=>{ find_root_label(parse_roots(st.roots_raw.get()), st.cur_root.get(), st.is_en.get()) }
+                      lines={1}
+                    />
+                    <ui::Text
+                      size={13.0}
+                      weight={500}
+                      color={c_ink_45}
+                      text_by=>{
+                        if st.cur_root.get() == "settings" {
+                          ""
+                        } else {
+                          let n = filter_videos(parse_items(st.items_raw.get()), st.filter_mode.get()).length()
+                          if n > 0 {
+                            if st.is_en.get() { "\{n}" } else { "\{n} 部" }
+                          } else {
+                            ""
+                          }
+                        }
+                      }
+                      lines={1}
+                    />
+                  </ui::Row>
+                </ui::Show>
+
+                <ui::Show when={fn() { st.cur_path.get().length() > 0 }} at_once>
+                  <ui::Row align={.Middle} gap={6.0} rigid>
+                    <ui::Box
+                      height={28.0}
+                      pad_x={8.0}
+                      radius={8.0}
+                      center
+                      on_press=>{
+                        st.cur_path.set("")
+                        cmd_list(st.cur_root.untracked(), "")
+                      }
+                      ref_view={fn(rb : view::View) -> Unit {
+                        let _ = rb.ground(view::Live::By(fn() {
+                          if rb.pointed_in() { c_fill_16 } else { c_fill_08 }
+                        }))
+                      }}
+                    >
+                      <ui::Text
+                        size={13.5}
+                        weight={600}
+                        color={c_ink_80}
+                        text_by=>{ find_root_label(parse_roots(st.roots_raw.get()), st.cur_root.get(), st.is_en.get()) }
+                        lines={1}
+                      />
+                    </ui::Box>
+
+                    <ui::Row align={.Middle} gap={6.0} rigid ref_view={fn(bc : view::View) -> Unit {
+                      bc.each_of(fn() { split_path_segs(st.cur_path.get()) }, fn(slot : view::View, pair : (String, String)) -> Unit {
+                        let seg_name = pair.0
+                        let seg_prefix = pair.1
+                        <ui::Row in={slot} align={.Middle} gap={6.0} rigid>
+                          <ui::Text size={13.0} weight={500} color={c_ink_35} text="/" lines={1} />
+                          <ui::Box
+                            height={28.0}
+                            pad_x={8.0}
+                            radius={8.0}
+                            center
+                            on_press=>{
+                              st.cur_path.set(seg_prefix)
+                              cmd_list(st.cur_root.untracked(), seg_prefix)
+                            }
+                            ref_view={fn(sb : view::View) -> Unit {
+                              let _ = sb.ground(view::Live::By(fn() {
+                                if sb.pointed_in() { c_fill_16 } else { 0x00000000L }
+                              }))
+                            }}
+                          >
+                            <ui::Text size={14.0} weight={600} color={c_ink} text={seg_name} lines={1} />
+                          </ui::Box>
+                        </ui::Row>
+                      }, at_once=true)
+                    }} />
+                  </ui::Row>
+                </ui::Show>
+
+                <ui::Spacer />
+
+                <ui::Show when={fn() { st.cur_root.get() != "settings" }} at_once>
+                  <ui::Box ref_view={fn(fb : view::View) -> Unit {
+                    mount_segmented_dyn(
+                      fb,
+                      ["全部", "VR180", "2D·3D"],
+                      ["All", "VR180", "2D·3D"],
+                      st.is_en,
+                      fn() { st.filter_mode.get() },
+                      fn(i : Int) -> Unit { st.filter_mode.set(i) },
+                      186.0,
+                      32.0,
+                      12.0,
+                    )
+                  }} />
+                </ui::Show>
+
+                <ui::Show when={fn() { is_pc_source(st.cur_root.get()) }} at_once>
+                  <ui::Box ref_view={fn(vb : view::View) -> Unit {
+                    mount_segmented_dyn(
+                      vb,
+                      ["列表", "文件夹"],
+                      ["Grid", "Folders"],
+                      st.is_en,
+                      fn() { st.view_mode.get() },
+                      fn(i : Int) -> Unit {
+                        st.view_mode.set(i)
+                        if i == 0 { st.cur_path.set("") }
+                        cmd_set_view_mode(i == 1)
+                      },
+                      126.0,
+                      32.0,
+                      12.0,
+                    )
+                  }} />
+                </ui::Show>
+              </ui::Row>
+
+              <ui::Box width={739.0} height={1.0} bg={c_border_soft} />
+
+              <ui::Box
+                width={739.0}
+                height={511.0}
+                clip
+                ref_view={fn(body : view::View) -> Unit {
+                  let _ = ui::scroll_box(
+                    body,
+                    scroll=lib_scroll,
+                    fn(content : view::View) -> Unit {
+                      <ui::Show in={content} when={fn() { st.cur_root.get() == "settings" }} at_once>
+                        <ui::Box ref_view={fn(sv : view::View) -> Unit {
+                          render_settings_view(sv, st)
+                        }} />
+                      </ui::Show>
+
+                      <ui::Show in={content} when={fn() { st.cur_root.get() != "settings" && !st.server_online.get() }} at_once>
+                        <ui::Col pad={72.0} gap={14.0} align={.Middle} along={.Middle}>
+                          <ui::Text size={18.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "未连接到电脑媒体服务", "PC Media Server Offline")} />
+                          <ui::Text size={13.5} color={c_ink_55} text={st.status_msg} />
+                          <ui::Row
+                            height={38.0}
+                            pad_x={20.0}
+                            radius={19.0}
+                            bg={c_on_white}
+                            align={.Middle}
+                            rigid
+                            on_press=>{ cmd_refresh() }
+                          >
+                            <ui::Text size={13.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "重试连接", "Retry")} />
+                          </ui::Row>
+                        </ui::Col>
+                      </ui::Show>
+
+                      <ui::Show in={content} when={fn() { st.cur_root.get() != "settings" && st.server_online.get() }} at_once>
+                        <ui::Col gap={22.0} ref_view={fn(col : view::View) -> Unit {
+                          let _ = col.padding(view::Live::Is((24.0, 18.0, 24.0, 42.0)))
+                        }}>
+                          <ui::Show
+                            when={fn() { st.cur_root.get() == "all" && st.filter_mode.get() == 0 && parse_items(st.recent_raw.get()).length() > 0 }}
+                            at_once
+                          >
+                            <ui::Col gap={10.0}>
+                              <ui::Text size={15.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "继续观看", "Continue Watching")} />
+                              <ui::Row gap={17.0} rigid ref_view={fn(rec_row : view::View) -> Unit {
+                                rec_row.each_of(fn() { parse_items(st.recent_raw.get()) }, fn(slot : view::View, item : MediaItem) -> Unit {
+                                  render_video_card(slot, item, st.cur_root, st.is_en, true)
+                                }, at_once=true)
+                              }} />
+                            </ui::Col>
+                          </ui::Show>
+
+                          <ui::Show when={fn() { filter_dirs(parse_items(st.items_raw.get())).length() > 0 }} at_once>
+                            <ui::Col gap={10.0}>
+                              <ui::Text size={13.0} weight={600} color={c_ink_55} text_by=>{tr(st.is_en.get(), "子文件夹", "Folders")} />
+                              <ui::Col gap={10.0} ref_view={fn(dir_col : view::View) -> Unit {
+                                dir_col.each_of(fn() { chunk_rows(filter_dirs(parse_items(st.items_raw.get())), 3) }, fn(rslot : view::View, row_dirs : Array[MediaItem]) -> Unit {
+                                  <ui::Row in={rslot} gap={17.0} rigid ref_view={fn(dr : view::View) -> Unit {
+                                    let mut idx = 0
+                                    while idx < row_dirs.length() {
+                                      render_folder_chip(dr, row_dirs[idx], st.cur_root, st.cur_path)
+                                      idx = idx + 1
+                                    }
+                                  }} />
+                                }, at_once=true)
+                              }} />
+                            </ui::Col>
+                          </ui::Show>
+
+                          <ui::Col gap={10.0}>
+                            <ui::Show when={fn() { st.cur_root.get() == "all" && st.filter_mode.get() == 0 && parse_items(st.recent_raw.get()).length() > 0 }} at_once>
+                              <ui::Text size={15.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "全部影片", "All Videos")} />
+                            </ui::Show>
+
+                            <ui::Show when={fn() { filter_videos(parse_items(st.items_raw.get()), st.filter_mode.get()).length() == 0 && filter_dirs(parse_items(st.items_raw.get())).length() == 0 }} at_once>
+                              <ui::Col pad_y={64.0} align={.Middle} gap={8.0}>
+                                <ui::Text
+                                  size={15.0}
+                                  weight={500}
+                                  color={c_ink_55}
+                                  text_by=>{
+                                    let en = st.is_en.get()
+                                    if st.cur_root.get() == "recent" {
+                                      tr(en, "暂无观看记录", "No recent videos")
+                                    } else if st.filter_mode.get() != 0 {
+                                      tr(en, "当前筛选下没有匹配的视频", "No matching videos")
+                                    } else {
+                                      tr(en, "当前目录没有视频", "No videos in this folder")
+                                    }
+                                  }
+                                />
+                              </ui::Col>
+                            </ui::Show>
+
+                            <ui::Col gap={18.0} ref_view={fn(rows_col : view::View) -> Unit {
+                              rows_col.each_of(fn() { chunk_rows(filter_videos(parse_items(st.items_raw.get()), st.filter_mode.get()), 3) }, fn(row_slot : view::View, row_items : Array[MediaItem]) -> Unit {
+                                <ui::Row in={row_slot} gap={17.0} rigid ref_view={fn(card_row : view::View) -> Unit {
+                                  let mut idx = 0
+                                  while idx < row_items.length() {
+                                    render_video_card(card_row, row_items[idx], st.cur_root, st.is_en, false)
+                                    idx = idx + 1
+                                  }
+                                }} />
+                              }, at_once=true)
+                            }} />
+                          </ui::Col>
+                        </ui::Col>
+                      </ui::Show>
+                    },
+                    fill=true,
+                  )
+                  mount_scrim(body, 0.0, 463.0, 739.0, 48.0, 0x12141C00L, 0x12141CEEL)
+                }}
+              />
+            </ui::Col>
+          </ui::Row>
+
+          <ui::Box in={panel} over x={442.0} y={7.0} width={52.0} height={4.0} radius={2.0} bg={0xFFFFFF44L} />
+          <ui::Box in={panel} over x={418.0} y={565.0} width={100.0} height={4.0} radius={2.0} bg={0xFFFFFF44L} />
+        }}
+      />
+    </ui::Box>
+  </ui::Show>
+
+  <ui::Box in={root} over fill shown_by=>{st.in_player.get()}>
+    <ui::Col fill along={.End} align={.Middle} gap={12.0} ref_view={fn(col : view::View) -> Unit {
+      let _ = col.padding(view::Live::Is((0.0, 0.0, 0.0, 12.0)))
+    }}>
+      <ui::Show when={fn() { st.hud_open.get() && st.popover_open.get() }}>
+        <ui::Row width={720.0} along={.End} rigid>
+          <ui::Box
+            width={472.0}
+            radius={24.0}
+            bg={c_pop_bg}
+            border_color={c_border_mid}
+            border_width={1.0}
+            clip
+            ref_view={fn(pop : view::View) -> Unit {
+              let p = motion::presence_in(
+                pop,
+                motion::tween(220.0, ease=.Out),
+                exit=motion::tween(180.0, ease=.InOut),
+                carries=true,
+              )
+              let _ = pop
+                .shadow(view::Live::Is((10.0, 4.0, 0x00000066L)))
+                .shadow_outside(view::Live::Is(true))
+                .alpha(view::Live::By(fn() { p() }))
+                .scale(view::Live::By(fn() { 0.88 + 0.12 * p() }), about=view::Pivot::At(0.85, 1.0))
+                .moved_by(
+                  fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { (0.0, (1.0 - p()) * 20.0) },
+                  fn(_w : Double, _h : Double) -> Double { 0.0 },
+                )
+            }}
+          >
+            <ui::Col width={472.0} pad={18.0} gap={11.0}>
+              <ui::Row align={.Middle} rigid>
+                <ui::Box ref_view={fn(pt : view::View) -> Unit {
+                  mount_segmented_dyn(
+                    pt,
+                    ["画面调节", "字幕与 AI"],
+                    ["Display", "Subtitles & AI"],
+                    st.is_en,
+                    fn() { st.popover_tab.get() },
+                    fn(i : Int) -> Unit { st.popover_tab.set(i) },
+                    436.0,
+                    34.0,
+                    12.5,
+                  )
+                }} />
+              </ui::Row>
+
+              <ui::Show when={fn() { st.popover_tab.get() == 0 }} at_once>
+                <ui::Col gap={11.0}>
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "投影", "Proj")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(sr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        sr,
+                        ["自动", "180 SBS", "180 TB", "360°", "2D", "3D"],
+                        ["Auto", "180 SBS", "180 TB", "360°", "2D", "3D"],
+                        st.is_en,
+                        fn() { proj_index(st.proj.get(), st.stereo.get(), st.proj_auto.get()) },
+                        fn(i : Int) -> Unit {
+                          if i == 0 {
+                            st.proj_auto.set(true)
+                            cmd_set_mode(-1, -1)
+                          } else {
+                            st.proj_auto.set(false)
+                            if i == 1 { cmd_set_mode(1, 1) }
+                            else if i == 2 { cmd_set_mode(1, 2) }
+                            else if i == 3 { cmd_set_mode(2, 0) }
+                            else if i == 4 { cmd_set_mode(0, 0) }
+                            else { cmd_set_mode(0, 1) }
+                          }
+                        },
+                        360.0,
+                        34.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={180.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "关闭 3D（2D观看）", "Force 2D (No Stereo)")} lines={1} />
+                    </ui::Box>
+                    <ui::Spacer />
+                    <ui::Box ref_view={fn(mt : view::View) -> Unit {
+                      mount_toggle(mt, st.force_mono, fn(v : Bool) -> Unit { cmd_set_force_mono(v) })
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={120.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "左右眼互换", "Swap Eyes")} lines={1} />
+                    </ui::Box>
+                    <ui::Spacer />
+                    <ui::Box ref_view={fn(tg : view::View) -> Unit {
+                      mount_toggle(tg, st.swap_eyes, fn(v : Bool) -> Unit { cmd_set_swap_eyes(v) })
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "仰角", "Pitch")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(ps : view::View) -> Unit {
+                      mount_slider(
+                        ps,
+                        fn() { st.pitch.get() },
+                        fn(v : Double) -> Unit {
+                          st.pitch.set(v)
+                          cmd_set_pitch(v)
+                        },
+                        -60.0,
+                        70.0,
+                        1.0,
+                      )
+                    }} />
+                    <ui::Row width={44.0} along={.End} rigid>
+                      <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_pitch(st.pitch.get())} lines={1} />
+                    </ui::Row>
+                    <ui::Box width={10.0} />
+                    <ui::Box
+                      width={44.0}
+                      height={26.0}
+                      radius={13.0}
+                      center
+                      on_press=>{
+                        st.pitch.set(0.0)
+                        cmd_set_pitch(0.0)
+                      }
+                      ref_view={fn(rb : view::View) -> Unit {
+                        let _ = motion::press_feel(rb, size=(44.0, 26.0))
+                        let _ = rb.ground(view::Live::By(fn() {
+                          if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
+                        }))
+                      }}
+                    >
+                      <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Zero")} lines={1} />
+                    </ui::Box>
+                  </ui::Row>
+
+                  <ui::Show when={fn() { st.proj.get() == 0 }} at_once>
+                    <ui::Row align={.Middle} rigid>
+                      <ui::Box width={72.0}>
+                        <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "距离", "Dist")} />
+                      </ui::Box>
+                      <ui::Box grow={1.0} ref_view={fn(ds : view::View) -> Unit {
+                        mount_slider(
+                          ds,
+                          fn() { st.distance.get() },
+                          fn(v : Double) -> Unit {
+                            st.distance.set(v)
+                            cmd_set_distance(v)
+                          },
+                          1.2,
+                          4.5,
+                          0.1,
+                        )
+                      }} />
+                      <ui::Row width={44.0} along={.End} rigid>
+                        <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.distance.get())} lines={1} />
+                      </ui::Row>
+                      <ui::Box width={54.0} />
+                    </ui::Row>
+                  </ui::Show>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "刷新率", "Hz")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(hr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        hr,
+                        ["自动", "72Hz", "90Hz", "120Hz"],
+                        ["Auto", "72Hz", "90Hz", "120Hz"],
+                        st.is_en,
+                        fn() { hz_index(st.hz_mode.get()) },
+                        fn(i : Int) -> Unit {
+                          let m = if i == 1 { 72 } else if i == 2 { 90 } else if i == 3 { 120 } else { 0 }
+                          st.hz_mode.set(m)
+                          cmd_set_hz(m.to_double())
+                        },
+                        360.0,
+                        34.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+                </ui::Col>
+              </ui::Show>
+
+              <ui::Show when={fn() { st.popover_tab.get() == 1 }} at_once>
+                <ui::Col gap={10.0}>
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={160.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "显示字幕", "Show Subtitles")} lines={1} />
+                    </ui::Box>
+                    <ui::Spacer />
+                    <ui::Box ref_view={fn(stog : view::View) -> Unit {
+                      mount_toggle(stog, st.sub_enabled, fn(v : Bool) -> Unit { cmd_set_sub_enabled(v) })
+                    }} />
+                  </ui::Row>
+
+                  <ui::Col gap={6.0}>
+                    <ui::Text size={12.0} weight={500} color={c_ink_55} text_by=>{tr(st.is_en.get(), "字幕轨道", "Tracks")} lines={1} />
+                    <ui::Show when={fn() { parse_sub_tracks(st.sub_tracks_raw.get()).length() == 0 }} at_once>
+                      <ui::Text size={12.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "暂无外挂或缓存字幕，可点击下方 AI 生成", "No tracks yet. Tap AI Generate below.")} lines={1} />
+                    </ui::Show>
+                    <ui::Row gap={8.0} rigid ref_view={fn(tr_row : view::View) -> Unit {
+                      tr_row.each_of(fn() { parse_sub_tracks(st.sub_tracks_raw.get()) }, fn(slot : view::View, trk : SubTrackItem) -> Unit {
+                        <ui::Row
+                          in={slot}
+                          height={30.0}
+                          pad_x={11.0}
+                          radius={15.0}
+                          align={.Middle}
+                          rigid
+                          on_press=>{
+                            st.sub_track_idx.set(trk.idx)
+                            st.sub_enabled.set(true)
+                            cmd_select_sub_track(trk.idx)
+                          }
+                          ref_view={fn(pill : view::View) -> Unit {
+                            let _ = pill
+                              .ground(view::Live::By(fn() {
+                                if st.sub_track_idx.get() == trk.idx { c_on_white }
+                                else if pill.pointed_in() { c_fill_22 }
+                                else { c_fill_12 }
+                              }))
+                              .edge(view::Live::By(fn() {
+                                (1.0, if st.sub_track_idx.get() == trk.idx { 0x00000000L } else { c_border_soft })
+                              }))
+                          }}
+                        >
+                          <ui::Text
+                            size={12.0}
+                            weight={600}
+                            color_by=>{ if st.sub_track_idx.get() == trk.idx { c_on_white_ink } else { c_ink_80 } }
+                            text={trk.label}
+                            lines={1}
+                          />
+                        </ui::Row>
+                      }, at_once=true)
+                    }} />
+                  </ui::Col>
+
+                  <ui::Row align={.Middle} gap={10.0} rigid>
+                    <ui::Show when={fn() { st.sub_job_progress.get() < 0 }} at_once>
+                      <ui::Row
+                        height={34.0}
+                        pad_x={16.0}
+                        radius={17.0}
+                        bg={c_on_white}
+                        align={.Middle}
+                        rigid
+                        on_press=>{ cmd_generate_ai_subs() }
+                        ref_view={fn(gb : view::View) -> Unit {
+                          let _ = motion::press_feel(gb, size=(150.0, 34.0))
+                        }}
+                      >
+                        <ui::Text size={12.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "AI 生成字幕", "Generate AI Subtitles")} lines={1} />
+                      </ui::Row>
+                    </ui::Show>
+
+                    <ui::Show when={fn() { st.sub_job_progress.get() >= 0 }} at_once>
+                      <ui::Row align={.Middle} gap={8.0} grow={1.0} rigid>
+                        <ui::Col grow={1.0} gap={4.0}>
+                          <ui::Text
+                            size={12.0}
+                            weight={500}
+                            color={c_ink_80}
+                            text_by=>{
+                              let msg = st.sub_job_msg.get()
+                              let pct = st.sub_job_progress.get()
+                              if msg.length() > 0 { "\{msg} (\{pct}%)" } else { "AI \{pct}%" }
+                            }
+                            lines={1}
+                          />
+                          <ui::Box height={4.0} radius={2.0} bg={c_track} clip>
+                            <ui::Box
+                              height={4.0}
+                              radius={2.0}
+                              bg={c_track_fill}
+                              ref_view={fn(pf : view::View) -> Unit {
+                                let _ = pf.width(view::Live::By(fn() {
+                                  Some(clamp_d(st.sub_job_progress.get().to_double(), 2.0, 100.0) / 100.0 * 320.0)
+                                }))
+                              }}
+                            />
+                          </ui::Box>
+                        </ui::Col>
+                        <ui::Box
+                          height={28.0}
+                          pad_x={12.0}
+                          radius={14.0}
+                          center
+                          on_press=>{ cmd_cancel_ai_subs() }
+                          ref_view={fn(cb : view::View) -> Unit {
+                            let _ = cb.ground(view::Live::By(fn() {
+                              if cb.pointed_in() { c_fill_22 } else { c_fill_12 }
+                            }))
+                          }}
+                        >
+                          <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "取消", "Cancel")} lines={1} />
+                        </ui::Box>
+                      </ui::Row>
+                    </ui::Show>
+
+                    <ui::Show when={fn() { st.sub_job_progress.get() < 0 && st.sub_job_msg.get().length() > 0 }} at_once>
+                      <ui::Box grow={1.0} clip>
+                        <ui::Text size={11.5} weight={400} color={c_ink_55} text={st.sub_job_msg} lines={1} />
+                      </ui::Box>
+                    </ui::Show>
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={64.0}>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "深度", "Depth")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(sd : view::View) -> Unit {
+                      mount_slider(sd, fn() { st.sub_dist.get() }, fn(v : Double) -> Unit {
+                        st.sub_dist.set(v)
+                        cmd_set_sub_dist(v)
+                      }, 0.8, 3.0, 0.05)
+                    }} />
+                    <ui::Row width={48.0} along={.End} rigid>
+                      <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_dist(st.sub_dist.get())} lines={1} />
+                    </ui::Row>
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={64.0}>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "高度", "Height")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(sh : view::View) -> Unit {
+                      mount_slider(sh, fn() { st.sub_height_deg.get() }, fn(v : Double) -> Unit {
+                        st.sub_height_deg.set(v)
+                        cmd_set_sub_height(v)
+                      }, -30.0, 10.0, 1.0)
+                    }} />
+                    <ui::Row width={48.0} along={.End} rigid>
+                      <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_pitch(st.sub_height_deg.get())} lines={1} />
+                    </ui::Row>
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={64.0}>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "字号", "Size")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(ss : view::View) -> Unit {
+                      mount_slider(ss, fn() { st.sub_scale.get() }, fn(v : Double) -> Unit {
+                        st.sub_scale.set(v)
+                        cmd_set_sub_scale(v)
+                      }, 0.7, 1.5, 0.05)
+                    }} />
+                    <ui::Row width={48.0} along={.End} rigid>
+                      <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_pct(st.sub_scale.get())} lines={1} />
+                    </ui::Row>
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={64.0}>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "偏移", "Sync")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(so : view::View) -> Unit {
+                      mount_slider(so, fn() { st.sub_offset_sec.get() }, fn(v : Double) -> Unit {
+                        st.sub_offset_sec.set(v)
+                        cmd_set_sub_offset(v)
+                      }, -5.0, 5.0, 0.1)
+                    }} />
+                    <ui::Row width={48.0} along={.End} rigid>
+                      <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_offset(st.sub_offset_sec.get())} lines={1} />
+                    </ui::Row>
+                    <ui::Box width={8.0} />
+                    <ui::Box
+                      width={44.0}
+                      height={24.0}
+                      radius={12.0}
+                      center
+                      on_press=>{
+                        st.sub_offset_sec.set(0.0)
+                        cmd_set_sub_offset(0.0)
+                      }
+                      ref_view={fn(ob : view::View) -> Unit {
+                        let _ = ob.ground(view::Live::By(fn() {
+                          if ob.pointed_in() { c_fill_22 } else { c_fill_12 }
+                        }))
+                      }}
+                    >
+                      <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Zero")} lines={1} />
+                    </ui::Box>
+                  </ui::Row>
+                </ui::Col>
+              </ui::Show>
+
+              <ui::Box height={2.0} />
+              <ui::Box height={1.0} bg={c_border_soft} />
+
+              <ui::Text size={12.0} weight={400} color={c_ink_55} text={st.diag_line} lines={1} />
+            </ui::Col>
+          </ui::Box>
+        </ui::Row>
+      </ui::Show>
+
+      <ui::Show when={fn() { st.hud_open.get() }}>
+        <ui::Col
+          align={.Middle}
+          gap={10.0}
+          ref_view={fn(hud_wrap : view::View) -> Unit {
+            let p = motion::presence_in(
+              hud_wrap,
+              motion::tween(220.0, ease=.Out),
+              exit=motion::tween(180.0, ease=.InOut),
+              carries=true,
+            )
+            let _ = hud_wrap
+              .alpha(view::Live::By(fn() { p() }))
+              .scale(view::Live::By(fn() { 0.92 + 0.08 * p() }))
+              .moved_by(
+                fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { (0.0, (1.0 - p()) * 24.0) },
+                fn(_w : Double, _h : Double) -> Double { 0.0 },
+              )
+          }}
+        >
+          <ui::Box
+            width={720.0}
+            radius={28.0}
+            bg={c_hud_bg}
+            border_color={c_border_mid}
+            border_width={1.0}
+            ref_view={fn(hud : view::View) -> Unit {
+              let _ = hud
+                .shadow(view::Live::Is((10.0, 4.0, 0x00000066L)))
+                .shadow_outside(view::Live::Is(true))
+            }}
+          >
+            <ui::Col width={720.0} pad_x={20.0} pad_y={14.0} gap={8.0}>
+              <ui::Row height={44.0} align={.Middle} gap={14.0} rigid>
+                <ui::Box
+                  width={44.0}
+                  height={44.0}
+                  radius={22.0}
+                  center
+                  on_press=>{ cmd_toggle_play() }
+                  ref_view={fn(pb : view::View) -> Unit {
+                    let _ = motion::press_feel(pb, size=(44.0, 44.0))
+                    let _ = pb.ground(view::Live::By(fn() {
+                      if pb.pointed_in() { c_ink } else { c_on_white }
+                    }))
+                  }}
+                >
+                  <ui::Box shown_by=>{st.playing.get()} ref_view={fn(pi : view::View) -> Unit {
+                    let _ = kit::svg_icon(pi, ic_pause, size=20.0, fill=true, color=view::Live::Is(c_on_white_ink))
+                  }} />
+                  <ui::Box shown_by=>{!st.playing.get()} ref_view={fn(pi : view::View) -> Unit {
+                    let _ = kit::svg_icon(pi, ic_play, size=20.0, fill=true, color=view::Live::Is(c_on_white_ink))
+                  }} />
+                </ui::Box>
+
+                <ui::Col grow={1.0} gap={2.0}>
+                  <ui::Box clip>
+                    <ui::Text size={16.0} weight={600} color={c_ink} text={st.now_title} lines={1} />
+                  </ui::Box>
+                  <ui::Text
+                    size={13.0}
+                    weight={400}
+                    color={c_ink_55}
+                    text_by=>{
+                      let pl = st.part_label.get()
+                      let pn = proj_name(st.proj.get(), st.stereo.get())
+                      let mono_tag = if st.force_mono.get() { " · 2D观看" } else { "" }
+                      if pl.length() > 0 {
+                        "\{pl} · \{pn}\{mono_tag}"
+                      } else if st.proj_auto.get() {
+                        "\{pn}\{mono_tag} · 自动识别"
+                      } else {
+                        "\{pn}\{mono_tag}"
+                      }
+                    }
+                    lines={1}
+                  />
+                </ui::Col>
+
+                <ui::Row align={.Middle} gap={10.0} rigid>
+                  <ui::Show when={fn() { st.show_restart_hint.get() }} at_once>
+                    <ui::Box ref_view={fn(rb : view::View) -> Unit {
+                      mount_icon_btn(rb, ic_restart, fn() { false }, fn() { cmd_restart() })
+                    }} />
+                  </ui::Show>
+                  <ui::Box ref_view={fn(cb : view::View) -> Unit {
+                    mount_icon_btn(cb, ic_cc, fn() { st.popover_open.get() && st.popover_tab.get() == 1 }, fn() {
+                      let open_now = st.popover_open.untracked()
+                      let tab_now = st.popover_tab.untracked()
+                      if open_now && tab_now == 1 {
+                        st.popover_open.set(false)
+                        cmd_set_popover(false)
+                      } else {
+                        st.popover_tab.set(1)
+                        st.popover_open.set(true)
+                        cmd_set_popover(true)
+                      }
+                    })
+                  }} />
+                  <ui::Box ref_view={fn(sb : view::View) -> Unit {
+                    mount_icon_btn(sb, ic_sliders, fn() { st.popover_open.get() && st.popover_tab.get() == 0 }, fn() {
+                      let open_now = st.popover_open.untracked()
+                      let tab_now = st.popover_tab.untracked()
+                      if open_now && tab_now == 0 {
+                        st.popover_open.set(false)
+                        cmd_set_popover(false)
+                      } else {
+                        st.popover_tab.set(0)
+                        st.popover_open.set(true)
+                        cmd_set_popover(true)
+                      }
+                    })
+                  }} />
+                  <ui::Box ref_view={fn(hb : view::View) -> Unit {
+                    mount_icon_btn(hb, ic_hide, fn() { false }, fn() { cmd_hide_hud() })
+                  }} />
+                  <ui::Box ref_view={fn(gb : view::View) -> Unit {
+                    mount_icon_btn(gb, ic_grid, fn() { false }, fn() { cmd_stop() })
+                  }} />
+                </ui::Row>
+              </ui::Row>
+
+              <ui::Row height={32.0} align={.Middle} gap={12.0} rigid>
+                <ui::Box width={52.0}>
+                  <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_time(st.pos_sec.get())} lines={1} />
+                </ui::Box>
+                <ui::Box grow={1.0} height={32.0} ref_view={fn(sk : view::View) -> Unit {
+                  mount_vr_seekbar(sk, st)
+                }} />
+                <ui::Row width={52.0} along={.End} rigid>
+                  <ui::Text size={13.0} weight={500} color={c_ink_55} text_by=>{format_time(st.dur_sec.get())} lines={1} />
+                </ui::Row>
+                <ui::Show when={fn() { st.stutter_short.get().length() > 0 }} at_once>
+                  <ui::Row
+                    height={22.0}
+                    pad_x={9.0}
+                    gap={6.0}
+                    radius={11.0}
+                    bg={c_amber_bg}
+                    border_color={c_amber_stroke}
+                    border_width={1.0}
+                    align={.Middle}
+                    rigid
+                    on_press=>{
+                      st.popover_open.set(true)
+                      cmd_set_popover(true)
+                    }
+                  >
+                    <ui::Box width={6.0} height={6.0} radius={3.0} bg={c_amber} />
+                    <ui::Text size={12.0} weight={600} color={c_amber_ink} text={st.stutter_short} lines={1} />
+                  </ui::Row>
+                </ui::Show>
+              </ui::Row>
+            </ui::Col>
+          </ui::Box>
+          <ui::Box width={108.0} height={6.0} radius={3.0} bg={0xFFFFFF55L} />
+        </ui::Col>
+      </ui::Show>
+
+      <ui::Show when={fn() { st.scrub_active.get() }}>
+        <ui::Row
+          height={40.0}
+          pad_x={18.0}
+          gap={6.0}
+          align={.Middle}
+          radius={20.0}
+          bg={c_hud_bg}
+          border_color={c_border_mid}
+          border_width={1.0}
+          rigid
+          ref_view={fn(sc : view::View) -> Unit {
+            let p = motion::presence_in(sc, motion::snappy_damped, carries=true)
+            let _ = sc
+              .shadow(view::Live::Is((6.0, 4.0, 0x00000059L)))
+              .shadow_outside(view::Live::Is(true))
+              .alpha(view::Live::By(fn() { p() }))
+              .scale(view::Live::By(fn() { 0.90 + 0.10 * p() }))
+          }}
+        >
+          <ui::Text size={18.0} weight={600} color={c_ink} text_by=>{format_time(st.scrub_target_sec.get())} />
+          <ui::Text
+            size={14.0}
+            weight={400}
+            color={c_ink_55}
+            text_by=>{if st.dur_sec.get() > 0.1 { "/ \{format_time(st.dur_sec.get())}" } else { "" }}
+          />
+        </ui::Row>
+      </ui::Show>
+
+      <ui::Show when={fn() { !st.hud_open.get() && !st.scrub_active.get() && st.stutter_pill.get().length() > 0 }}>
+        <ui::Row
+          height={30.0}
+          pad_x={12.0}
+          gap={7.0}
+          align={.Middle}
+          bg={c_stut_bg}
+          radius={15.0}
+          border_color={c_amber_stroke}
+          border_width={1.0}
+          rigid
+          ref_view={fn(sp : view::View) -> Unit {
+            let p = motion::presence_in(sp, motion::snappy_damped, carries=true)
+            let _ = sp
+              .alpha(view::Live::By(fn() { p() }))
+              .scale(view::Live::By(fn() { 0.90 + 0.10 * p() }))
+          }}
+        >
+          <ui::Box width={6.0} height={6.0} radius={3.0} bg={c_amber} />
+          <ui::Text size={13.0} weight={600} color={c_amber_ink} text={st.stutter_pill} lines={1} />
+        </ui::Row>
+      </ui::Show>
+    </ui::Col>
+  </ui::Box>
+}

@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PrismVR Server</title>
+<style>
+  :root {
+    --bg: #0b0d14;
+    --panel: #12151f;
+    --panel-2: #171b27;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-hi: rgba(255, 255, 255, 0.18);
+    --ink: #ffffff;
+    --ink-70: rgba(255, 255, 255, 0.72);
+    --ink-50: rgba(255, 255, 255, 0.52);
+    --ink-35: rgba(255, 255, 255, 0.36);
+    --fill: rgba(255, 255, 255, 0.06);
+    --fill-hi: rgba(255, 255, 255, 0.13);
+    --green: #34d399;
+    --amber: #ffb340;
+    --danger: #f87171;
+    --accent: #7dd3fc;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: radial-gradient(920px 520px at 14% -10%, rgba(92, 128, 255, 0.14), transparent 65%),
+                radial-gradient(760px 440px at 90% 10%, rgba(168, 120, 255, 0.10), transparent 60%),
+                var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 32px 24px 52px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 24px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo-box {
+    width: 40px; height: 40px; border-radius: 12px;
+    background: linear-gradient(145deg, #1b2133, #111521);
+    border: 1px solid var(--border-hi);
+    display: grid; place-items: center;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand .sub { font-size: 12.5px; color: var(--ink-50); margin-top: 2px; }
+  .top-right { display: flex; align-items: center; gap: 10px; }
+  .lang-switch {
+    display: inline-flex; padding: 3px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border-hi);
+  }
+  .lang-btn {
+    border: none; background: transparent; color: var(--ink-50);
+    font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  }
+  .lang-btn.active { background: #ffffff; color: #0b0d14; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.30);
+    color: #9bf2cf; font-size: 13px; font-weight: 600;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(52, 211, 153, 0.8); }
+  .dot.amber { background: var(--amber); box-shadow: 0 0 10px rgba(255, 179, 64, 0.7); }
+  .stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .stat-card { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 16px 18px; }
+  .stat-label { font-size: 12px; color: var(--ink-50); margin-bottom: 8px; }
+  .stat-val { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; }
+  .stat-sub { margin-top: 6px; font-size: 12px; color: var(--ink-50); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 20px 22px; margin-bottom: 18px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .card-title { margin: 0; font-size: 15.5px; font-weight: 600; }
+  .card-desc { font-size: 12.5px; color: var(--ink-50); margin-top: 3px; }
+  .btn {
+    appearance: none; border: 1px solid var(--border-hi); background: var(--fill); color: var(--ink);
+    border-radius: 11px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  }
+  .btn:hover { background: var(--fill-hi); border-color: rgba(255,255,255,0.28); }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: #ffffff; color: #0b0d14; border-color: transparent; }
+  .btn-primary:hover { background: #e9ecf5; border-color: transparent; }
+  .btn-ghost { border-color: transparent; background: transparent; color: var(--ink-70); padding: 6px 10px; }
+  .btn-ghost:hover { background: var(--fill); color: var(--ink); }
+  .btn-danger:hover { background: rgba(248, 113, 113, 0.15); color: var(--danger); border-color: rgba(248,113,113,0.35); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+  .folder-list { display: flex; flex-direction: column; gap: 10px; }
+  .folder-row {
+    display: flex; align-items: center; gap: 14px; padding: 13px 15px;
+    border-radius: 14px; background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .folder-icon {
+    width: 36px; height: 36px; border-radius: 10px; background: rgba(255,255,255,0.06);
+    display: grid; place-items: center; flex: none; color: var(--ink-70);
+  }
+  .folder-info { flex: 1; min-width: 0; }
+  .folder-name { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .folder-path {
+    font-size: 12px; color: var(--ink-50); margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .badge {
+    display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); color: var(--ink-70); font-size: 11.5px; font-weight: 600;
+  }
+  .badge.warn { background: rgba(255, 179, 64, 0.15); color: #ffce85; }
+  .badge.ok { background: rgba(52, 211, 153, 0.14); color: #9bf2cf; }
+  .add-form {
+    display: none; margin-top: 14px; padding: 14px; border-radius: 14px;
+    background: rgba(255,255,255,0.035); border: 1px solid var(--border);
+    gap: 10px; flex-wrap: wrap; align-items: center;
+  }
+  .add-form.open { display: flex; }
+  .input, .select {
+    background: #0d1018; border: 1px solid var(--border-hi); color: var(--ink);
+    border-radius: 10px; padding: 8px 12px; font-size: 13px; outline: none;
+  }
+  .input:focus, .select:focus { border-color: rgba(255,255,255,0.45); }
+  .input.grow { flex: 1; min-width: 200px; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 12px 0; border-top: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .setting-row:first-of-type { border-top: none; padding-top: 2px; }
+  .setting-row:last-of-type { padding-bottom: 2px; }
+  .setting-title { font-size: 14px; font-weight: 500; }
+  .setting-sub { font-size: 12px; color: var(--ink-50); margin-top: 2px; }
+  .toggle {
+    width: 44px; height: 24px; border-radius: 12px; background: rgba(255,255,255,0.18);
+    position: relative; cursor: pointer; border: none; transition: background 0.16s ease; flex: none;
+  }
+  .toggle.on { background: rgba(255,255,255,0.92); }
+  .toggle::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+    border-radius: 50%; background: #ffffff; transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .toggle.on::after { transform: translateX(20px); background: #0b0d14; }
+  .lan-box {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 10px;
+    background: #0d1018; border: 1px solid var(--border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; color: var(--ink-70);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .sub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .sub-field { display: flex; flex-direction: column; gap: 6px; }
+  .sub-field label { font-size: 12px; color: var(--ink-50); font-weight: 500; }
+  .asset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+  .asset-card {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 13px;
+    padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .asset-name { font-size: 13px; font-weight: 600; }
+  .asset-meta { font-size: 11.5px; color: var(--ink-50); margin-top: 2px; }
+  .progress-box {
+    margin-bottom: 14px; padding: 12px 14px; border-radius: 13px;
+    background: rgba(125, 211, 252, 0.08); border: 1px solid rgba(125, 211, 252, 0.25);
+    display: none;
+  }
+  .progress-box.show { display: block; }
+  .progress-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; }
+  .progress-bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.10); overflow: hidden; margin-top: 8px; }
+  .progress-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s ease; }
+  .logs {
+    background: #0b0d14; border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; max-height: 170px; overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.65; color: var(--ink-70);
+  }
+  .log-time { color: var(--ink-35); margin-right: 10px; }
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(16px);
+    background: #1d2232; border: 1px solid var(--border-hi); color: var(--ink);
+    padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  @media (max-width: 720px) {
+    .stats-grid, .sub-grid, .asset-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo-box">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 10 4 L 17 18 H 3 Z" />
+            <path d="M 1 12.5 L 6.6 11" />
+            <path d="M 13.6 11 L 23 7.5" stroke="#7dd3fc" />
+            <path d="M 14.2 12.3 L 23 12" stroke="#a5b4fc" />
+            <path d="M 14.8 13.6 L 23 16.5" stroke="#e879f9" />
+          </svg>
+        </div>
+        <div>
+          <h1>PrismVR Server</h1>
+          <div class="sub" data-i18n="brandSub">局域网 8K VR 媒体服务 · 自动发现已开启</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <div class="lang-switch">
+          <button class="lang-btn" id="langZh" onclick="setLang('zh')">中文</button>
+          <button class="lang-btn" id="langEn" onclick="setLang('en')">EN</button>
+        </div>
+        <div class="status-pill"><span class="dot"></span><span id="statusText">运行中</span></div>
+      </div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label" data-i18n="lanLabel">局域网地址（Quest 自动发现）</div>
+        <div class="stat-val" style="font-size:15px;margin-top:4px;">
+          <span class="lan-box" id="lanUrl">http://127.0.0.1:1339</span>
+          <button class="btn btn-sm" onclick="copyLan()" data-i18n="copy">复制</button>
+        </div>
+        <div class="stat-sub" id="udpInfo">UDP 13399</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label" data-i18n="totalLabel">媒体库影片总数</div>
+        <div class="stat-val"><span id="totalVideos">0</span><span style="font-size:14px;color:var(--ink-50);font-weight:500;" data-i18n="unitVideos">部</span></div>
+        <div class="stat-sub" id="ffmpegBadges"></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label" data-i18n="clientLabel">Quest 3 头显状态</div>
+        <div class="stat-val" style="font-size:16px;" id="clientState">
+          <span class="dot amber"></span><span data-i18n="waitingConn">等待连接</span>
+        </div>
+        <div class="stat-sub" id="clientSub" data-i18n="clientHint">在同一 Wi-Fi 下打开 Quest 端 PrismVR 即可直连</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title" data-i18n="foldersTitle">媒体目录</h2>
+          <div class="card-desc" data-i18n="foldersDesc">Quest 端会自动递归平铺所有目录的视频、合并分段影片，并过滤空文件夹</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" onclick="rescan()" data-i18n="rescan">重新扫描</button>
+          <button class="btn btn-primary" id="btnAddFolder" onclick="addFolderFlow()" data-i18n="addFolder">+ 添加目录</button>
+        </div>
+      </div>
+
+      <div class="folder-list" id="folderList"></div>
+
+      <div class="add-form" id="manualForm">
+        <input class="input grow" id="inDir" data-i18n-ph="dirPh" placeholder="输入本地文件夹完整路径，例如 D:\VR_Videos" />
+        <input class="input" id="inLabel" data-i18n-ph="labelPh" placeholder="显示名称（可选）" style="width:160px;" />
+        <button class="btn btn-primary" onclick="submitManualFolder()" data-i18n="add">添加</button>
+        <button class="btn btn-ghost" onclick="toggleManual(false)" data-i18n="cancel">取消</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title" data-i18n="netTitle">网络媒体源（SMB / WebDAV / Jellyfin / Emby）</h2>
+          <div class="card-desc" data-i18n="netDesc">在此添加后自动同步至 Quest 3，头显直接拉流播放（DLNA 无需配置，Quest 端自动扫描发现）</div>
+        </div>
+        <button class="btn btn-primary" onclick="toggleNetForm()" data-i18n="addNet">+ 添加网络源</button>
+      </div>
+
+      <div class="folder-list" id="netList"></div>
+
+      <div class="add-form" id="netForm">
+        <select class="select" id="netKind" onchange="updateNetFormFields()">
+          <option value="smb">SMB (SMB2/3)</option>
+          <option value="webdav">WebDAV</option>
+          <option value="jellyfin">Jellyfin</option>
+          <option value="emby">Emby</option>
+        </select>
+        <input class="input" id="netLabel" data-i18n-ph="labelPh" placeholder="显示名称（可选）" style="width:150px;" />
+        <input class="input grow" id="netHost" placeholder="192.168.1.50 or http://192.168.1.50:5244/dav" />
+        <input class="input" id="netShare" placeholder="Share (e.g. vr)" style="width:140px;" />
+        <input class="input" id="netUser" placeholder="Username" style="width:130px;" />
+        <input class="input" type="password" id="netPass" placeholder="Password" style="width:130px;" />
+        <input class="input" type="password" id="netKey" placeholder="API Key (optional)" style="width:150px;display:none;" />
+        <button class="btn btn-primary" onclick="submitNetSource()" data-i18n="add">添加</button>
+        <button class="btn btn-ghost" onclick="toggleNetForm(false)" data-i18n="cancel">取消</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title" data-i18n="subsTitle">AI 字幕与翻译引擎</h2>
+          <div class="card-desc" data-i18n="subsDesc">支持本地 GPU（whisper.cpp + Silero VAD + llama.cpp）与 OpenAI 兼容接口，按需下载不捆绑安装包</div>
+        </div>
+        <div id="subBadges" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      </div>
+
+      <div class="progress-box" id="jobBox">
+        <div class="progress-top">
+          <span id="jobText"></span>
+          <button class="btn btn-sm btn-danger" onclick="cancelSubJob()" data-i18n="cancelJob">取消任务</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="jobBar" style="width:0%;"></div></div>
+      </div>
+
+      <div class="progress-box" id="dlBox">
+        <div class="progress-top"><span id="dlText"></span></div>
+        <div class="progress-bar"><div class="progress-fill" id="dlBar" style="width:0%;"></div></div>
+      </div>
+
+      <div class="sub-grid">
+        <div class="sub-field">
+          <label data-i18n="asrEngineLabel">语音识别引擎 (ASR)</label>
+          <select class="select" id="subAsrEngine" onchange="toggleSubModeFields()">
+            <option value="whisper_cpp">whisper.cpp (Local GPU / CPU)</option>
+            <option value="openai_http">OpenAI-Compatible API</option>
+          </select>
+        </div>
+        <div class="sub-field">
+          <label data-i18n="srcLangLabel">默认视频语言</label>
+          <select class="select" id="subSrcLang">
+            <option value="ja">Japanese (ja)</option>
+            <option value="auto">Auto Detect (auto)</option>
+            <option value="en">English (en)</option>
+            <option value="zh">Chinese (zh)</option>
+          </select>
+        </div>
+        <div class="sub-field" id="fWhisperModel">
+          <label data-i18n="whisperModelLabel">本地 Whisper 模型</label>
+          <select class="select" id="subWhisperModel">
+            <option value="ggml-large-v3-q5_0.bin">large-v3 Q5_0 (Recommended · 1.0GB)</option>
+            <option value="ggml-large-v3-turbo-q5_0.bin">large-v3-turbo Q5_0 (Fast · 547MB)</option>
+            <option value="ggml-kotoba-whisper-v2.0-q5_0.bin">kotoba-whisper-v2.0 Q5_0 (JA · 513MB)</option>
+          </select>
+        </div>
+        <div class="sub-field" id="fAsrApiUrl" style="display:none;">
+          <label data-i18n="asrUrlLabel">ASR API Base URL</label>
+          <input class="input" id="subAsrUrl" placeholder="https://api.openai.com/v1" />
+        </div>
+        <div class="sub-field" id="fAsrApiKey" style="display:none;">
+          <label data-i18n="asrKeyLabel">ASR API Key</label>
+          <input class="input" type="password" id="subAsrKey" placeholder="sk-..." />
+        </div>
+        <div class="sub-field">
+          <label data-i18n="trModeLabel">AI 翻译模式（支持双语）</label>
+          <select class="select" id="subTrMode" onchange="toggleSubModeFields()">
+            <option value="local_llama">Local llama.cpp Vulkan (Zero Censorship)</option>
+            <option value="openai_http">OpenAI-Compatible API (LM Studio / Ollama / Cloud)</option>
+            <option value="off">Off (Original Only)</option>
+          </select>
+        </div>
+        <div class="sub-field">
+          <label data-i18n="targetLangLabel">目标翻译语言</label>
+          <select class="select" id="subTargetLang">
+            <option value="zh-CN">简体中文 (zh-CN)</option>
+            <option value="en">English (en)</option>
+            <option value="ja">日本語 (ja)</option>
+          </select>
+        </div>
+        <div class="sub-field" id="fTrUrl" style="display:none;">
+          <label data-i18n="trUrlLabel">翻译 API Base URL</label>
+          <input class="input" id="subTrUrl" placeholder="http://127.0.0.1:1234/v1" />
+        </div>
+        <div class="sub-field" id="fTrModel" style="display:none;">
+          <label data-i18n="trModelLabel">翻译模型名称</label>
+          <input class="input" id="subTrModel" placeholder="qwen3-8b" />
+        </div>
+        <div class="sub-field" id="fTrKey" style="display:none;">
+          <label data-i18n="trKeyLabel">翻译 API Key（本地留空）</label>
+          <input class="input" type="password" id="subTrKey" placeholder="optional" />
+        </div>
+      </div>
+
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+        <button class="btn btn-primary" onclick="saveSubConfig()" data-i18n="saveSubCfg">保存字幕配置</button>
+      </div>
+
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+        <div class="setting-title" style="margin-bottom:4px;" data-i18n="assetsTitle">一键下载本地引擎与模型</div>
+        <div class="setting-sub" data-i18n="assetsDesc">从官方 GitHub / Hugging Face 按需拉取到本机数据目录，随时可切换</div>
+        <div class="asset-grid" id="assetGrid"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" style="margin-bottom:10px;">
+        <div>
+          <h2 class="card-title" data-i18n="settingsTitle">服务设置</h2>
+          <div class="card-desc" data-i18n="settingsDesc">配置保存在本地，无需命令行参数即可常驻托盘运行</div>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title" data-i18n="hostNameTitle">服务端名称</div>
+          <div class="setting-sub" data-i18n="hostNameSub">显示在局域网自动发现列表中的主机名</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input class="input" id="inHostName" style="width:180px;" />
+          <button class="btn btn-sm" onclick="saveHostName()" data-i18n="save">保存</button>
+        </div>
+      </div>
+
+      <div class="setting-row" id="autostartRow">
+        <div>
+          <div class="setting-title" data-i18n="autoTitle">Windows 开机自动启动</div>
+          <div class="setting-sub" data-i18n="autoSub">登录桌面后静默启动到系统托盘，不弹命令行黑框</div>
+        </div>
+        <button class="toggle" id="btnAutostart" onclick="toggleAutostart()" aria-label="Autostart"></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" style="margin-bottom:10px;">
+        <div>
+          <h2 class="card-title" data-i18n="logsTitle">运行日志</h2>
+          <div class="card-desc" data-i18n="logsDesc">最近的扫描、头显连接与 AI 字幕记录</div>
+        </div>
+      </div>
+      <div class="logs" id="logBox"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const I18N = {
+  zh: {
+    brandSub: '局域网 8K VR 媒体服务 · 自动发现已开启',
+    running: '运行中',
+    lanLabel: '局域网地址（Quest 自动发现）',
+    copy: '复制',
+    totalLabel: '媒体库影片总数',
+    unitVideos: '部',
+    clientLabel: 'Quest 3 头显状态',
+    waitingConn: '等待连接',
+    connected: '已连接',
+    recentConn: '最近连接过',
+    justNow: '刚刚活跃',
+    secAgo: '秒前活跃',
+    minAgo: '分钟前',
+    clientHint: '在同一 Wi-Fi 下打开 Quest 端 PrismVR 即可自动连接',
+    foldersTitle: '媒体目录',
+    foldersDesc: 'Quest 端会自动递归平铺所有目录的视频、合并分段影片，并过滤空文件夹',
+    rescan: '重新扫描',
+    addFolder: '+ 添加目录',
+    dirPh: '输入本地文件夹完整路径，例如 D:\\VR_Videos',
+    labelPh: '显示名称（可选）',
+    add: '添加',
+    cancel: '取消',
+    openDir: '打开目录',
+    remove: '移除',
+    noFolders: '尚未添加任何媒体目录，点击右上角「+ 添加目录」开始。',
+    netTitle: '网络媒体源（SMB / WebDAV / Jellyfin / Emby）',
+    netDesc: '在此添加后自动同步至 Quest 3，头显直接拉流播放（DLNA 无需配置，Quest 端自动扫描发现）',
+    addNet: '+ 添加网络源',
+    noNetSources: '尚未配置 SMB / WebDAV / Jellyfin 源（DLNA 局域网共享会在 Quest 端自动发现）。',
+    videoBadge: '部视频',
+    pathMissing: '路径不可访问',
+    subsTitle: 'AI 字幕与翻译引擎',
+    subsDesc: '支持本地 GPU（whisper.cpp + Silero VAD + llama.cpp）与 OpenAI 兼容接口，按需下载不捆绑安装包',
+    cancelJob: '取消任务',
+    asrEngineLabel: '语音识别引擎 (ASR)',
+    srcLangLabel: '默认视频语言',
+    whisperModelLabel: '本地 Whisper 模型',
+    asrUrlLabel: 'ASR API Base URL',
+    asrKeyLabel: 'ASR API Key',
+    trModeLabel: 'AI 翻译模式（支持双语）',
+    targetLangLabel: '目标翻译语言',
+    trUrlLabel: '翻译 API Base URL',
+    trModelLabel: '翻译模型名称',
+    trKeyLabel: '翻译 API Key（本地留空）',
+    saveSubCfg: '保存字幕配置',
+    assetsTitle: '一键下载本地引擎与模型',
+    assetsDesc: '从官方 GitHub / Hugging Face 按需拉取到本机数据目录，随时可切换',
+    installed: '已安装',
+    download: '下载',
+    downloading: '下载中',
+    settingsTitle: '服务设置',
+    settingsDesc: '配置保存在本地，无需命令行参数即可常驻托盘运行',
+    hostNameTitle: '服务端名称',
+    hostNameSub: '显示在局域网自动发现列表中的主机名',
+    save: '保存',
+    autoTitle: 'Windows 开机自动启动',
+    autoSub: '登录桌面后静默启动到系统托盘，不弹命令行黑框',
+    logsTitle: '运行日志',
+    logsDesc: '最近的扫描、头显连接与 AI 字幕记录',
+    noLogs: '暂无日志',
+    copied: '已复制局域网地址',
+    saved: '已保存配置',
+    rescanToast: '正在后台重新扫描媒体库...',
+    pickToast: '正在打开系统文件夹选择器...',
+    addedToast: '已添加到媒体库',
+    dlStarted: '已开始后台下载',
+    jobCancelled: '已取消字幕任务'
+  },
+  en: {
+    brandSub: 'LAN 8K VR Media Server · UDP Auto-Discovery Active',
+    running: 'Running',
+    lanLabel: 'LAN Address (Quest Auto-Discovery)',
+    copy: 'Copy',
+    totalLabel: 'Library Videos',
+    unitVideos: 'videos',
+    clientLabel: 'Quest 3 Headset',
+    waitingConn: 'Waiting',
+    connected: 'Connected',
+    recentConn: 'Seen Recently',
+    justNow: 'Active now',
+    secAgo: 's ago',
+    minAgo: 'min ago',
+    clientHint: 'Open PrismVR on Quest on the same Wi-Fi to connect automatically',
+    foldersTitle: 'Media Folders',
+    foldersDesc: 'Quest recursively flattens videos, merges multi-part movies, and hides empty folders',
+    rescan: 'Rescan',
+    addFolder: '+ Add Folder',
+    dirPh: 'Enter full folder path, e.g. D:\\VR_Videos',
+    labelPh: 'Display name (optional)',
+    add: 'Add',
+    cancel: 'Cancel',
+    openDir: 'Open',
+    remove: 'Remove',
+    noFolders: 'No media folders yet. Click "+ Add Folder" to get started.',
+    netTitle: 'Network Sources (SMB / WebDAV / Jellyfin / Emby)',
+    netDesc: 'Synced automatically to Quest 3 for direct streaming (DLNA is auto-discovered on Quest)',
+    addNet: '+ Add Source',
+    noNetSources: 'No SMB / WebDAV / Jellyfin sources yet (DLNA servers are auto-discovered on Quest).',
+    videoBadge: 'videos',
+    pathMissing: 'Unavailable',
+    subsTitle: 'AI Subtitles & Translation',
+    subsDesc: 'Local GPU (whisper.cpp + Silero VAD + llama.cpp) or OpenAI-compatible APIs, downloaded on demand',
+    cancelJob: 'Cancel Job',
+    asrEngineLabel: 'ASR Engine',
+    srcLangLabel: 'Default Video Language',
+    whisperModelLabel: 'Local Whisper Model',
+    asrUrlLabel: 'ASR API Base URL',
+    asrKeyLabel: 'ASR API Key',
+    trModeLabel: 'AI Translation (Bilingual)',
+    targetLangLabel: 'Target Language',
+    trUrlLabel: 'Translation API Base URL',
+    trModelLabel: 'Translation Model',
+    trKeyLabel: 'Translation API Key (optional)',
+    saveSubCfg: 'Save Subtitle Settings',
+    assetsTitle: 'One-Click Local Engines & Models',
+    assetsDesc: 'Fetched directly from official GitHub / Hugging Face releases into local data folder',
+    installed: 'Installed',
+    download: 'Download',
+    downloading: 'Downloading',
+    settingsTitle: 'Server Settings',
+    settingsDesc: 'Settings persist locally and run silently in the system tray',
+    hostNameTitle: 'Server Name',
+    hostNameSub: 'Displayed in Quest auto-discovery list',
+    save: 'Save',
+    autoTitle: 'Start with Windows',
+    autoSub: 'Launch silently to system tray on sign-in with no console window',
+    logsTitle: 'Activity Log',
+    logsDesc: 'Recent scans, Quest connections, and AI subtitle jobs',
+    noLogs: 'No logs yet',
+    copied: 'LAN URL copied',
+    saved: 'Settings saved',
+    rescanToast: 'Rescanning library in background...',
+    pickToast: 'Opening folder picker...',
+    addedToast: 'Folder added',
+    dlStarted: 'Download started',
+    jobCancelled: 'Subtitle job cancelled'
+  }
+};
+
+let lang = localStorage.getItem('prism_lang') || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+let state = null;
+let subFormHydrated = false;
+
+function t(k) { return (I18N[lang] && I18N[lang][k]) || I18N.zh[k] || k; }
+
+function applyLang() {
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  document.getElementById('langZh').classList.toggle('active', lang === 'zh');
+  document.getElementById('langEn').classList.toggle('active', lang === 'en');
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    el.textContent = t(el.getAttribute('data-i18n'));
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => {
+    el.placeholder = t(el.getAttribute('data-i18n-ph'));
+  });
+  if (state) render();
+}
+
+function setLang(next) {
+  lang = next;
+  localStorage.setItem('prism_lang', lang);
+  applyLang();
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function toggleSubModeFields() {
+  const asr = document.getElementById('subAsrEngine').value;
+  document.getElementById('fWhisperModel').style.display = asr === 'whisper_cpp' ? 'flex' : 'none';
+  document.getElementById('fAsrApiUrl').style.display = asr === 'openai_http' ? 'flex' : 'none';
+  document.getElementById('fAsrApiKey').style.display = asr === 'openai_http' ? 'flex' : 'none';
+
+  const tr = document.getElementById('subTrMode').value;
+  const showTrApi = tr === 'openai_http';
+  document.getElementById('fTrUrl').style.display = showTrApi ? 'flex' : 'none';
+  document.getElementById('fTrModel').style.display = showTrApi ? 'flex' : 'none';
+  document.getElementById('fTrKey').style.display = showTrApi ? 'flex' : 'none';
+}
+
+async function fetchStatus() {
+  try {
+    const r = await fetch('/api/admin/status');
+    if (!r.ok) return;
+    state = await r.json();
+    render();
+  } catch (e) {}
+}
+
+function render() {
+  if (!state) return;
+  document.getElementById('statusText').textContent = `${t('running')} · :${state.port}`;
+  const mainUrl = (state.lanUrls && state.lanUrls[0]) || `http://127.0.0.1:${state.port}`;
+  document.getElementById('lanUrl').textContent = mainUrl;
+  document.getElementById('udpInfo').textContent = `UDP :${state.discoveryPort} · ${state.hostName}`;
+  document.getElementById('totalVideos').textContent = state.totalVideos;
+
+  const ff = document.getElementById('ffmpegBadges');
+  ff.innerHTML =
+    `<span class="badge ${state.ffmpegReady ? 'ok' : 'warn'}">FFmpeg ${state.ffmpegReady ? 'OK' : 'Missing'}</span>` +
+    `<span class="badge ${state.ffprobeReady ? 'ok' : 'warn'}">FFprobe ${state.ffprobeReady ? 'OK' : 'Missing'}</span>`;
+
+  const cEl = document.getElementById('clientState');
+  const cSub = document.getElementById('clientSub');
+  if (state.client && state.client.ip) {
+    if (state.client.connected) {
+      cEl.innerHTML = `<span class="dot"></span><span>${t('connected')}</span>`;
+      cSub.textContent = `${state.client.ip} · ${state.client.seenAgoSec < 5 ? t('justNow') : state.client.seenAgoSec + ' ' + t('secAgo')}`;
+    } else {
+      cEl.innerHTML = `<span class="dot amber"></span><span>${t('recentConn')}</span>`;
+      cSub.textContent = `${state.client.ip} · ${Math.round(state.client.seenAgoSec / 60)} ${t('minAgo')}`;
+    }
+  } else {
+    cEl.innerHTML = `<span class="dot amber"></span><span>${t('waitingConn')}</span>`;
+    cSub.textContent = t('clientHint');
+  }
+
+  const list = document.getElementById('folderList');
+  if (!state.roots || state.roots.length === 0) {
+    list.innerHTML = `<div style="padding:28px;text-align:center;color:var(--ink-50);font-size:13.5px;">${t('noFolders')}</div>`;
+  } else {
+    list.innerHTML = state.roots.map(r => `
+      <div class="folder-row">
+        <div class="folder-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+          </svg>
+        </div>
+        <div class="folder-info">
+          <div class="folder-name">
+            <span>${esc(r.label)}</span>
+            <span class="badge">${r.videoCount} ${t('videoBadge')}</span>
+            ${r.exists ? '' : `<span class="badge warn">${t('pathMissing')}</span>`}
+          </div>
+          <div class="folder-path">${esc(r.dir)}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="openFolder('${esc(r.id)}')">${t('openDir')}</button>
+        <button class="btn btn-ghost btn-danger btn-sm" onclick="removeFolder('${esc(r.id)}', '${esc(r.label)}')">${t('remove')}</button>
+      </div>
+    `).join('');
+  }
+
+  const netList = document.getElementById('netList');
+  if (!state.networkSources || state.networkSources.length === 0) {
+    netList.innerHTML = `<div style="padding:18px;text-align:center;color:var(--ink-50);font-size:13px;">${t('noNetSources')}</div>`;
+  } else {
+    netList.innerHTML = state.networkSources.map(n => `
+      <div class="folder-row">
+        <div class="folder-info">
+          <div class="folder-name">
+            <span class="badge ok">${esc(n.kind.toUpperCase())}</span>
+            <span>${esc(n.label)}</span>
+            ${n.username ? `<span class="badge">${esc(n.username)}</span>` : ''}
+          </div>
+          <div class="folder-path">${esc(n.host)}${n.share ? '/' + esc(n.share) : ''}${n.path ? '/' + esc(n.path) : ''}</div>
+        </div>
+        <button class="btn btn-ghost btn-danger btn-sm" onclick="removeNetSource('${esc(n.id)}')">${t('remove')}</button>
+      </div>
+    `).join('');
+  }
+
+  const sub = state.subtitles;
+  if (sub) {
+    document.getElementById('subBadges').innerHTML =
+      `<span class="badge ${sub.whisperReady ? 'ok' : 'warn'}">whisper.cpp ${sub.whisperReady ? 'OK' : 'Off'}</span>` +
+      `<span class="badge ${sub.modelReady ? 'ok' : 'warn'}">ASR Model ${sub.modelReady ? 'OK' : 'Off'}</span>` +
+      `<span class="badge ${sub.vadReady ? 'ok' : 'warn'}">Silero VAD ${sub.vadReady ? 'OK' : 'Off'}</span>` +
+      `<span class="badge ${sub.llamaReady ? 'ok' : ''}">llama.cpp ${sub.llamaReady ? 'OK' : 'Optional'}</span>`;
+
+    if (!subFormHydrated && sub.config) {
+      subFormHydrated = true;
+      document.getElementById('subAsrEngine').value = sub.config.asrEngine || 'whisper_cpp';
+      document.getElementById('subSrcLang').value = sub.config.sourceLang || 'ja';
+      document.getElementById('subWhisperModel').value = sub.config.whisperModel || 'ggml-large-v3-q5_0.bin';
+      document.getElementById('subAsrUrl').value = sub.config.asrApiUrl || '';
+      document.getElementById('subTrMode').value = sub.config.translateEnabled ? (sub.config.translateMode || 'local_llama') : 'off';
+      document.getElementById('subTargetLang').value = sub.config.targetLang || 'zh-CN';
+      document.getElementById('subTrUrl').value = sub.config.translateUrl || '';
+      document.getElementById('subTrModel').value = sub.config.translateModel || '';
+      toggleSubModeFields();
+    }
+
+    const jb = document.getElementById('jobBox');
+    if (sub.job && sub.job.running) {
+      jb.classList.add('show');
+      document.getElementById('jobText').textContent = `${sub.job.partName || ''} · ${sub.job.message || sub.job.phase} (${sub.job.progress}%)`;
+      document.getElementById('jobBar').style.width = `${sub.job.progress || 0}%`;
+    } else {
+      jb.classList.remove('show');
+    }
+
+    const db = document.getElementById('dlBox');
+    if (sub.download && sub.download.running) {
+      db.classList.add('show');
+      const mb = sub.download.totalMb > 0 ? `${sub.download.doneMb}/${sub.download.totalMb} MB` : `${sub.download.doneMb} MB`;
+      document.getElementById('dlText').textContent = `${t('downloading')}: ${sub.download.name} (${sub.download.progress}% · ${mb})`;
+      document.getElementById('dlBar').style.width = `${sub.download.progress || 0}%`;
+    } else {
+      db.classList.remove('show');
+    }
+
+    const dlBusy = !!(sub.download && sub.download.running);
+    document.getElementById('assetGrid').innerHTML = (sub.assets || []).map(a => `
+      <div class="asset-card">
+        <div style="min-width:0;">
+          <div class="asset-name">${esc(a.name)}</div>
+          <div class="asset-meta">${esc(a.sizeHint)} · ${esc(a.license)}</div>
+        </div>
+        ${a.installed
+          ? `<span class="badge ok">${t('installed')}</span>`
+          : `<button class="btn btn-sm" ${dlBusy ? 'disabled' : ''} onclick="downloadAsset('${esc(a.id)}')">${t('download')}</button>`}
+      </div>
+    `).join('');
+  }
+
+  const hostInput = document.getElementById('inHostName');
+  if (document.activeElement !== hostInput) {
+    hostInput.value = state.hostName || '';
+  }
+  const autoRow = document.getElementById('autostartRow');
+  autoRow.style.display = state.autostartSupported ? 'flex' : 'none';
+  document.getElementById('btnAutostart').classList.toggle('on', !!state.autostart);
+
+  const logs = state.logs || [];
+  document.getElementById('logBox').innerHTML = logs.length
+    ? logs.slice().reverse().map(l => `<div><span class="log-time">${esc(l.time)}</span>${esc(l.msg)}</div>`).join('')
+    : `<div style="color:var(--ink-35);">${t('noLogs')}</div>`;
+}
+
+function toggleManual(open) { document.getElementById('manualForm').classList.toggle('open', open); }
+
+function toggleNetForm(force) {
+  const el = document.getElementById('netForm');
+  if (typeof force === 'boolean') el.classList.toggle('open', force);
+  else el.classList.toggle('open');
+  updateNetFormFields();
+}
+
+function updateNetFormFields() {
+  const kind = document.getElementById('netKind').value;
+  document.getElementById('netShare').style.display = kind === 'smb' ? '' : 'none';
+  document.getElementById('netKey').style.display = (kind === 'jellyfin' || kind === 'emby') ? '' : 'none';
+  const hostEl = document.getElementById('netHost');
+  if (kind === 'smb') hostEl.placeholder = '192.168.1.50';
+  else if (kind === 'webdav') hostEl.placeholder = 'http://192.168.1.50:5244/dav';
+  else hostEl.placeholder = 'http://192.168.1.50:8096';
+}
+
+async function submitNetSource() {
+  const payload = {
+    kind: document.getElementById('netKind').value,
+    label: document.getElementById('netLabel').value.trim(),
+    host: document.getElementById('netHost').value.trim(),
+    share: document.getElementById('netShare').value.trim(),
+    username: document.getElementById('netUser').value.trim(),
+    password: document.getElementById('netPass').value,
+    apiKey: document.getElementById('netKey').value.trim()
+  };
+  if (!payload.host) return;
+  const r = await fetch('/api/admin/network-sources', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!r.ok) { showToast(await r.text()); return; }
+  state = await r.json();
+  document.getElementById('netLabel').value = '';
+  document.getElementById('netHost').value = '';
+  document.getElementById('netShare').value = '';
+  document.getElementById('netUser').value = '';
+  document.getElementById('netPass').value = '';
+  document.getElementById('netKey').value = '';
+  toggleNetForm(false);
+  render();
+  showToast(t('addedToast'));
+}
+
+async function removeNetSource(id) {
+  const r = await fetch('/api/admin/network-sources?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  if (!r.ok) { showToast(await r.text()); return; }
+  state = await r.json();
+  render();
+  showToast(t('saved'));
+}
+
+async function addFolderFlow() {
+  if (state && state.browseSupported) {
+    showToast(t('pickToast'));
+    try {
+      const r = await fetch('/api/admin/browse', { method: 'POST' });
+      if (r.ok) {
+        const data = await r.json();
+        if (data.path) { await addFolder(data.path, ''); return; }
+        return;
+      }
+    } catch (e) {}
+  }
+  toggleManual(true);
+  document.getElementById('inDir').focus();
+}
+
+async function submitManualFolder() {
+  const dir = document.getElementById('inDir').value.trim();
+  const label = document.getElementById('inLabel').value.trim();
+  if (!dir) return;
+  const ok = await addFolder(dir, label);
+  if (ok) {
+    document.getElementById('inDir').value = '';
+    document.getElementById('inLabel').value = '';
+    toggleManual(false);
+  }
+}
+
+async function addFolder(dir, label) {
+  const r = await fetch('/api/admin/roots', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dir, label })
+  });
+  if (!r.ok) { showToast(await r.text()); return false; }
+  state = await r.json(); render(); showToast(t('addedToast')); return true;
+}
+
+async function removeFolder(id, label) {
+  const r = await fetch('/api/admin/roots?id=' + encodeURIComponent(id), { method: 'DELETE' });
+  if (!r.ok) { showToast(await r.text()); return; }
+  state = await r.json(); render(); showToast(`-${label}`);
+}
+
+async function openFolder(id) {
+  await fetch('/api/admin/open-folder', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id })
+  });
+}
+
+async function saveSubConfig() {
+  const trModeVal = document.getElementById('subTrMode').value;
+  const payload = {
+    asrEngine: document.getElementById('subAsrEngine').value,
+    sourceLang: document.getElementById('subSrcLang').value,
+    whisperModel: document.getElementById('subWhisperModel').value,
+    asrApiUrl: document.getElementById('subAsrUrl').value.trim(),
+    asrApiKey: document.getElementById('subAsrKey').value.trim(),
+    translateEnabled: trModeVal !== 'off',
+    translateMode: trModeVal === 'off' ? 'local_llama' : trModeVal,
+    targetLang: document.getElementById('subTargetLang').value,
+    translateUrl: document.getElementById('subTrUrl').value.trim(),
+    translateModel: document.getElementById('subTrModel').value.trim(),
+    translateKey: document.getElementById('subTrKey').value.trim()
+  };
+  const r = await fetch('/api/admin/subs/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (r.ok) {
+    document.getElementById('subAsrKey').value = '';
+    document.getElementById('subTrKey').value = '';
+    await fetchStatus();
+    showToast(t('saved'));
+  } else {
+    showToast(await r.text());
+  }
+}
+
+async function downloadAsset(assetId) {
+  const r = await fetch('/api/admin/subs/download', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assetId })
+  });
+  if (r.ok) {
+    showToast(t('dlStarted'));
+    await fetchStatus();
+  } else {
+    showToast(await r.text());
+  }
+}
+
+async function cancelSubJob() {
+  await fetch('/api/subs/job', { method: 'DELETE' });
+  showToast(t('jobCancelled'));
+  await fetchStatus();
+}
+
+async function saveHostName() {
+  const hostName = document.getElementById('inHostName').value.trim();
+  if (!hostName) return;
+  const r = await fetch('/api/admin/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostName })
+  });
+  if (r.ok) { state = await r.json(); render(); showToast(t('saved')); }
+}
+
+async function toggleAutostart() {
+  if (!state) return;
+  const r = await fetch('/api/admin/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ autostart: !state.autostart })
+  });
+  if (r.ok) { state = await r.json(); render(); showToast(t('saved')); }
+}
+
+async function rescan() {
+  const r = await fetch('/api/admin/rescan', { method: 'POST' });
+  if (r.ok) { state = await r.json(); render(); showToast(t('rescanToast')); }
+}
+
+function copyLan() {
+  const txt = document.getElementById('lanUrl').textContent;
+  navigator.clipboard?.writeText(txt).then(() => showToast(t('copied'))).catch(() => showToast(txt));
+}
+
+applyLang();
+fetchStatus();
+setInterval(fetchStatus, 2500);
+</script>
+</body>
+</html>

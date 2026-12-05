@@ -1,0 +1,180 @@
+import "film"
+import "host"
+import "lg"
+import "signals"
+import "ui"
+import "view"
+
+fn make_state(
+  is_player : Bool,
+  hud_open : Bool,
+  pop_open : Bool,
+  cur_root : String,
+  cur_path : String,
+  view_mode : Int,
+  recent_data : String,
+  items_data : String,
+) -> PrismState {
+  PrismState::{
+    server_online: signals::signal(true),
+    pc_conn_state: signals::signal(1),
+    conn_info_raw: signals::signal("PrismVR-PC\thttp://192.168.1.42:1339\tUDP Auto-Discovery\t4\t48\t4\t\t3\t1"),
+    status_msg: signals::signal(""),
+    roots_raw: signals::signal("all\tAll Videos\t52\nrecent\tRecent\t3\ndownloads\tDownloads\t29\nvideos\tVideos\t19\nlocal\tOn Quest\t4\nnet_smb_1\t[SMB] Synology\t0\nnet_dav_2\t[WEBDAV] Alist\t0\ndlna_1\t[DLNA] NAS\t0"),
+    cur_root: signals::signal(cur_root),
+    cur_path: signals::signal(cur_path),
+    view_mode: signals::signal(view_mode),
+    filter_mode: signals::signal(0),
+    recent_raw: signals::signal(recent_data),
+    items_raw: signals::signal(items_data),
+    in_player: signals::signal(is_player),
+    hud_open: signals::signal(hud_open),
+    popover_open: signals::signal(pop_open),
+    playing: signals::signal(true),
+    pos_sec: signals::signal(1425.0),
+    dur_sec: signals::signal(3480.0),
+    proj: signals::signal(if pop_open { 0 } else { 1 }),
+    stereo: signals::signal(if pop_open { 0 } else { 1 }),
+    proj_auto: signals::signal(true),
+    swap_eyes: signals::signal(false),
+    force_mono: signals::signal(false),
+    pitch: signals::signal(12.0),
+    distance: signals::signal(2.4),
+    hz_mode: signals::signal(0),
+    actual_hz: signals::signal(120),
+    now_title: signals::signal(if pop_open { "Interstellar IMAX" } else { "Kyoto Night Walk" }),
+    part_label: signals::signal(if pop_open { "" } else { "段 2/4" }),
+    diag_line: signals::signal("码率 95 Mbps  ·  网速 186 Mbps  ·  缓冲 24 s  ·  掉帧 0  ·  120 Hz"),
+    stutter_short: signals::signal(if pop_open { "网络慢" } else { "" }),
+    stutter_pill: signals::signal(if !hud_open { "网络慢 · 42 / 95 Mbps" } else { "" }),
+    show_restart_hint: signals::signal(false),
+    scrub_active: signals::signal(false),
+    scrub_target_sec: signals::signal(0.0),
+    lang_mode: signals::signal(0),
+    is_en: signals::signal(false),
+    popover_tab: signals::signal(0),
+    sub_enabled: signals::signal(true),
+    sub_track_idx: signals::signal(0),
+    sub_dist: signals::signal(1.35),
+    sub_height_deg: signals::signal(-16.0),
+    sub_scale: signals::signal(1.0),
+    sub_offset_sec: signals::signal(0.0),
+    sub_job_progress: signals::signal(-1),
+    sub_ai_ready: signals::signal(true),
+    sub_tracks_raw: signals::signal("ai:bi:zh-CN\tAI 双语 (zh-CN)\tai_bi\t1\nai:tr:zh-CN\tAI 译文 (zh-CN)\tai_tr\t1\nai:orig\tAI 原文 (ja)\tai_orig\t1"),
+    sub_job_msg: signals::signal(""),
+  }
+}
+
+fn build_shot(root : view::View, st : PrismState, bg_path : String) -> Unit {
+  <ui::Box in={root} fill bg={0x06080DFFL}>
+    <ui::Box over x={0.0} y={0.0} width={960.0} height={600.0}>
+      <ui::Image src={bg_path} width={960.0} height={600.0} cover fade={false} />
+    </ui::Box>
+    <ui::Box over fill ref_view={fn(layer : view::View) -> Unit {
+      build_prism_view(layer, st)
+    }} />
+  </ui::Box>
+}
+
+pub fn main(_world : World) -> Int {
+  host::install()
+  lg::set_dark(Some(true))
+
+  let recent_data =
+    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t3480\t1425\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\n" +
+    "F\tIceland Aurora\taurora.mp4\t/tmp/prism_t5.png\t14.2 GB\t3120\t2100\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\n" +
+    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t4210\t3840\t2160\t0\t0\t2D\t1\tvideos"
+
+  let flat_items =
+    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t7800\t0\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\n" +
+    "F\tSwiss Alps Aerial\talps.mp4\t/tmp/prism_t2.png\t9.8 GB\t2540\t0\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\n" +
+    "F\tTokyo Neon Rain\ttokyo.mp4\t/tmp/prism_t3.png\t7.2 GB\t1920\t0\t7680\t3840\t2\t0\t360°\t1\tdownloads\n" +
+    "F\tDeep Ocean Reef\tocean.mp4\t/tmp/prism_t4.png\t6.1 GB\t2810\t0\t3840\t2160\t0\t1\t3D SBS\t1\tdownloads\n" +
+    "F\tMount Fuji Sunrise\tfuji.mp4\t/tmp/prism_t7.png\t8.9 GB\t1650\t0\t7680\t3840\t1\t2\tVR180 TB\t2\tdownloads\n" +
+    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t0\t3840\t2160\t0\t0\t2D\t1\tvideos"
+
+  let folder_items =
+    "D\tVR 8K Highlights\tVR 8K Highlights\t\t\t0\t0\t0\t0\t0\t0\tFolder\t25\tdownloads\n" +
+    "D\tNature 180\tNature 180\t\t\t0\t0\t0\t0\t0\t0\tFolder\t12\tdownloads\n" +
+    "D\tLive Concerts\tLive Concerts\t\t\t0\t0\t0\t0\t0\t0\tFolder\t4\tdownloads\n" +
+    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t7800\t0\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\n" +
+    "F\tSwiss Alps Aerial\talps.mp4\t/tmp/prism_t2.png\t9.8 GB\t2540\t0\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\n" +
+    "F\tMount Fuji Sunrise\tfuji.mp4\t/tmp/prism_t7.png\t8.9 GB\t1650\t0\t7680\t3840\t1\t2\tVR180 TB\t2\tdownloads"
+
+  let ok1 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(false, true, false, "all", "", 0, recent_data, flat_items)
+      st.is_en.set(true)
+      build_shot(root, st, "/tmp/prism_bg_lib.png")
+    },
+    path="v24_library_all.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  let ok2 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(false, true, false, "downloads", "VR", 1, recent_data, folder_items)
+      st.is_en.set(true)
+      build_shot(root, st, "/tmp/prism_bg_lib.png")
+    },
+    path="v24_library_folder.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  let ok3 = film::picture(
+    fn(root : view::View) -> Unit {
+      build_shot(root, make_state(true, true, true, "all", "", 0, recent_data, flat_items), "/tmp/prism_bg_hud.png")
+    },
+    path="v24_hud_popover.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  let ok4 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(false, true, false, "settings", "", 0, recent_data, flat_items)
+      st.is_en.set(true)
+      st.lang_mode.set(2)
+      build_shot(root, st, "/tmp/prism_bg_lib.png")
+    },
+    path="v26_settings_en.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  let ok5 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(true, true, true, "all", "", 0, recent_data, flat_items)
+      st.popover_tab.set(1)
+      build_shot(root, st, "/tmp/prism_bg_hud.png")
+    },
+    path="v26_sub_popover.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  if ok1 && ok2 && ok3 && ok4 && ok5 { 0 } else { 1 }
+}

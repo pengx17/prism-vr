@@ -1,0 +1,18 @@
+import "lg"
+import "ui"
+import "view"
+
+extern "C" fn invar_main() -> Int = "invar_main" {
+  install_xr_host()
+  lg::set_dark(Some(true))
+  ui::run(
+    "PrismVR",
+    fn(root : view::View) -> Unit { build_app(root) },
+    theme=lg::ui_theme,
+  )
+  0
+}
+
+pub fn main(_world : World) -> Int {
+  invar_main()
+}

@@ -1,0 +1,33 @@
+[package]
+name = "prism_preview"
+version = "0.1.0"
+license = "MIT"
+
+[dependencies]
+host = { path = "../../invar/packages/host" }
+film = { path = "../../invar/packages/film" }
+signals = { path = "../../invar/packages/signals" }
+view = { path = "../../invar/packages/view" }
+ui = { path = "../../invar/packages/ui" }
+kit = { path = "../../invar/packages/kit" }
+lg = { path = "../../invar/packages/lg" }
+motion = { path = "../../invar/packages/motion" }
+paint = { path = "../../invar/packages/paint" }
+pixels = { path = "../../invar/packages/pixels" }
+text = { path = "../../invar/packages/text" }
+
+[link.macos]
+c_sources = ["stub.c"]
+frameworks = [
+  "Foundation",
+  "Cocoa",
+  "Metal",
+  "QuartzCore",
+  "CoreText",
+  "CoreGraphics",
+  "ImageIO",
+  "AVFoundation",
+  "CoreMedia",
+  "CoreVideo",
+  "WebKit",
+]

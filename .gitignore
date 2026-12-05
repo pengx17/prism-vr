@@ -1,0 +1,32 @@
+# Build outputs
+/build/
+/dist/
+*.apk
+*.aab
+*.exe
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+
+# Android / Gradle / CMake
+android/.gradle/
+android/local.properties
+android/app/build/
+android/app/.cxx/
+android/build/
+*.iml
+.idea/
+
+# Preview generated artifacts
+ui_pion_preview/*.png
+ui_pion_preview/src/app.pion
+ui_pion_preview/src/bridge.pion
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.log

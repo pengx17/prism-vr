@@ -1,0 +1,146 @@
+import "hostapi"
+
+struct XrCallbacks {
+  mut frame : (Double, Double, Double, Double) -> Unit
+  mut pointer : (Int, Double, Double, Int) -> Unit
+  mut wheel : (Double, Double, Double, Double, Int) -> Unit
+  mut key : (Int, Int) -> Unit
+  mut text : (Int, String, Int, Int) -> Unit
+  mut outside : (Int, Int, Int) -> Unit
+}
+
+let xr_cbs : XrCallbacks = XrCallbacks::{
+  frame: fn(_w : Double, _h : Double, _s : Double, _t : Double) -> Unit { () },
+  pointer: fn(_k : Int, _x : Double, _y : Double, _b : Int) -> Unit { () },
+  wheel: fn(_x : Double, _y : Double, _dx : Double, _dy : Double, _p : Int) -> Unit { () },
+  key: fn(_k : Int, _m : Int) -> Unit { () },
+  text: fn(_k : Int, _s : String, _a : Int, _b : Int) -> Unit { () },
+  outside: fn(_k : Int, _id : Int, _st : Int) -> Unit { () },
+}
+
+extern "C" fn xr_cb_frame(w : Double, h : Double, s : Double, t : Double) -> Unit = "prism_xr_cb_frame" {
+  (xr_cbs.frame)(w, h, s, t)
+}
+
+extern "C" fn xr_cb_pointer(k : Int, x : Double, y : Double, b : Int) -> Unit = "prism_xr_cb_pointer" {
+  (xr_cbs.pointer)(k, x, y, b)
+}
+
+extern "C" fn xr_cb_wheel(x : Double, y : Double, dx : Double, dy : Double, p : Int) -> Unit = "prism_xr_cb_wheel" {
+  (xr_cbs.wheel)(x, y, dx, dy, p)
+}
+
+extern "C" fn xr_cb_key(k : Int, m : Int) -> Unit = "prism_xr_cb_key" {
+  (xr_cbs.key)(k, m)
+}
+
+extern "C" fn xr_cb_text(k : Int, cstr : Ptr, a : Int, b : Int) -> Unit = "prism_xr_cb_text" {
+  (xr_cbs.text)(k, cstr_to_str(cstr), a, b)
+}
+
+extern "C" fn xr_cb_outside(k : Int, id : Int, st : Int) -> Unit = "prism_xr_cb_outside" {
+  (xr_cbs.outside)(k, id, st)
+}
+
+extern "C" fn c_xr_run(frame : Ptr, pointer : Ptr, wheel : Ptr, key : Ptr, text : Ptr) -> Unit = "prism_host_run"
+extern "C" fn c_xr_now() -> Double = "prism_host_now"
+extern "C" fn c_xr_wall_ms() -> Double = "prism_host_wall_ms"
+extern "C" fn c_xr_request_frame() -> Unit = "prism_host_request_frame"
+extern "C" fn c_xr_wake_now_ptr() -> Ptr = "prism_host_wake_now_ptr"
+extern "C" fn c_xr_present(buf : Ptr, count : Int, r : Double, g : Double, b : Double) -> Unit = "prism_host_present"
+extern "C" fn c_xr_dirty(x : Double, y : Double, w : Double, h : Double) -> Unit = "prism_host_render_dirty"
+extern "C" fn c_xr_glass_angle(rad : Double) -> Unit = "prism_host_glass_light_angle"
+extern "C" fn c_xr_groups_here() -> Int = "prism_host_groups_here"
+extern "C" fn c_xr_group_set(id : Int, inst : Ptr, moves : Ptr, n : Int) -> Unit = "prism_host_group_set"
+extern "C" fn c_xr_group_drop(id : Int) -> Unit = "prism_host_group_drop"
+extern "C" fn c_xr_font_metrics(size : Double, weight : Int, style : Int, out : Ptr) -> Unit = "prism_host_font_metrics"
+extern "C" fn c_xr_shape(text : Ptr, len : Int64, size : Double, weight : Int, style : Int, out : Ptr, cap : Int) -> Int = "prism_host_shape"
+extern "C" fn c_xr_text_key(text : Ptr, len : Int64, size : Double, weight : Int, style : Int) -> Int = "prism_host_text_key"
+extern "C" fn c_xr_glyph(key : Int, out : Ptr) -> Unit = "prism_host_glyph"
+extern "C" fn c_xr_glyph_put(key : Int, x : Int, y : Int) -> Unit = "prism_host_glyph_put"
+extern "C" fn c_xr_atlas_size(colour : Int) -> Int = "prism_host_atlas_size"
+extern "C" fn c_xr_atlas_gen() -> Int = "prism_host_atlas_generation"
+extern "C" fn c_xr_image_load(src : Ptr, len : Int64, max_px : Int) -> Int = "prism_host_image_load"
+extern "C" fn c_xr_image_info(id : Int, out : Ptr) -> Int = "prism_host_image_info"
+extern "C" fn c_xr_image_free(id : Int) -> Unit = "prism_host_image_free"
+extern "C" fn c_xr_set_outside(f : Ptr) -> Int = "prism_host_set_outside"
+extern "C" fn c_xr_log(s : Ptr, len : Int64) -> Unit = "prism_host_log"
+
+pub fn install_xr_host() -> Unit {
+  let h = hostapi::Host::noop()
+  h.run = fn(
+    _title : String,
+    frame : (Double, Double, Double, Double) -> Unit,
+    pointer : (Int, Double, Double, Int) -> Unit,
+    wheel : (Double, Double, Double, Double, Int) -> Unit,
+    key : (Int, Int) -> Unit,
+    text : (Int, String, Int, Int) -> Unit,
+  ) -> Unit {
+    xr_cbs.frame = frame
+    xr_cbs.pointer = pointer
+    xr_cbs.wheel = wheel
+    xr_cbs.key = key
+    xr_cbs.text = text
+    c_xr_run(
+      c_fn_ptr(xr_cb_frame),
+      c_fn_ptr(xr_cb_pointer),
+      c_fn_ptr(xr_cb_wheel),
+      c_fn_ptr(xr_cb_key),
+      c_fn_ptr(xr_cb_text),
+    )
+  }
+  h.now = fn() -> Double { c_xr_now() }
+  h.wall_ms = fn() -> Double { c_xr_wall_ms() }
+  h.platform = fn() -> Int { 2 }
+  h.display_hz = fn() -> Double { 90.0 }
+  h.system_dark = fn() -> Bool { true }
+  h.font_scale = fn() -> Double { 1.0 }
+  h.native_pointing = fn() -> Int { 2 }
+  h.rows_on_pixels = fn() -> Bool { true }
+  h.request_frame = fn() -> Unit { c_xr_request_frame() }
+  h.wake_after = fn(_ms : Double) -> Unit { c_xr_request_frame() }
+  h.present = fn(buf : FixedArray[Double], count : Int, r : Double, g : Double, b : Double) -> Unit {
+    c_xr_present(array_data_ptr(buf), count, r, g, b)
+  }
+  h.rn_dirty = fn(x : Double, y : Double, w : Double, h : Double) -> Unit {
+    c_xr_dirty(x, y, w, h)
+  }
+  h.rn_glass_light_angle = fn(rad : Double) -> Unit { c_xr_glass_angle(rad) }
+  h.groups_here = fn() -> Bool { c_xr_groups_here() != 0 }
+  h.group_set = fn(id : Int, inst : FixedArray[Double], moves : FixedArray[Double], n : Int) -> Unit {
+    c_xr_group_set(id, array_data_ptr(inst), array_data_ptr(moves), n)
+  }
+  h.group_drop = fn(id : Int) -> Unit { c_xr_group_drop(id) }
+  h.font_metrics = fn(size : Double, weight : Int, style : Int, out : FixedArray[Double]) -> Unit {
+    c_xr_font_metrics(size, weight, style, array_data_ptr(out))
+  }
+  h.shape = fn(text : String, size : Double, weight : Int, style : Int, out : FixedArray[Double]) -> Int {
+    c_xr_shape(str_data_ptr(text), text.length().to_int64(), size, weight, style, array_data_ptr(out), out.length())
+  }
+  h.text_key = fn(text : String, size : Double, weight : Int, style : Int) -> Int {
+    c_xr_text_key(str_data_ptr(text), text.length().to_int64(), size, weight, style)
+  }
+  h.glyph = fn(key : Int, out : FixedArray[Double]) -> Unit {
+    c_xr_glyph(key, array_data_ptr(out))
+  }
+  h.glyph_put = fn(key : Int, x : Int, y : Int) -> Unit { c_xr_glyph_put(key, x, y) }
+  h.atlas_size = fn(colour : Bool) -> Int { c_xr_atlas_size(if colour { 1 } else { 0 }) }
+  h.atlas_generation = fn() -> Int { c_xr_atlas_gen() }
+  h.image_load = fn(src : String, max_px : Int) -> Int {
+    c_xr_image_load(str_data_ptr(src), src.length().to_int64(), max_px)
+  }
+  h.image_info = fn(id : Int, out : FixedArray[Double]) -> Int {
+    c_xr_image_info(id, array_data_ptr(out))
+  }
+  h.image_free = fn(id : Int) -> Unit { c_xr_image_free(id) }
+  h.set_outside = fn(f : (Int, Int, Int) -> Unit) -> Bool {
+    xr_cbs.outside = f
+    c_xr_set_outside(c_fn_ptr(xr_cb_outside)) != 0
+  }
+  h.log = fn(s : String) -> Unit { c_xr_log(str_data_ptr(s), s.length().to_int64()) }
+
+  let ext = hostapi::HostExt::noop()
+  hostapi::set_host(h)
+  hostapi::set_host_ext(ext)
+  hostapi::set_native_wake(c_xr_wake_now_ptr())
+}

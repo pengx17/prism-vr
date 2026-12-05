@@ -1,0 +1,338 @@
+extern "C" fn c_prism_cmd_play(
+  root : Ptr,
+  root_len : Int64,
+  path : Ptr,
+  path_len : Int64,
+  title : Ptr,
+  title_len : Int64,
+  proj : Int,
+  stereo : Int,
+  resume_sec : Double,
+) -> Unit = "prism_app_cmd_play"
+
+extern "C" fn c_prism_cmd_list(root : Ptr, root_len : Int64, path : Ptr, path_len : Int64) -> Unit = "prism_app_cmd_list"
+extern "C" fn c_prism_cmd_action(kind : Int, a : Int, b : Double) -> Unit = "prism_app_cmd_action"
+extern "C" fn c_prism_state_gen() -> Int = "prism_app_state_gen"
+extern "C" fn c_prism_state_snapshot(out : Ptr) -> Unit = "prism_app_state_snapshot"
+extern "C" fn c_prism_state_text(slot : Int) -> Ptr = "prism_app_state_text"
+extern "C" fn c_prism_pointer_x() -> Double = "prism_app_pointer_x"
+
+pub struct MediaItem {
+  pub is_dir : Bool
+  pub name : String
+  pub rel_path : String
+  pub thumb_url : String
+  pub size_label : String
+  pub dur_sec : Double
+  pub resume_sec : Double
+  pub width : Int
+  pub height : Int
+  pub proj : Int
+  pub stereo : Int
+  pub badge : String
+  pub parts : Int
+  pub root_id : String
+}
+
+pub struct RootTab {
+  pub id : String
+  pub label : String
+  pub count : Int
+}
+
+pub struct ConnInfo {
+  pub server_name : String
+  pub server_url : String
+  pub method : String
+  pub ping_ms : Int
+  pub pc_count : Int
+  pub local_count : Int
+  pub error_msg : String
+  pub net_count : Int
+  pub dlna_count : Int
+}
+
+pub struct SubTrackItem {
+  pub idx : Int
+  pub id : String
+  pub label : String
+  pub kind : String
+  pub complete : Bool
+}
+
+pub fn cmd_play(item : MediaItem, fallback_root : String) -> Unit {
+  let r = if item.root_id.length() > 0 { item.root_id } else { fallback_root }
+  c_prism_cmd_play(
+    str_data_ptr(r),
+    r.length().to_int64(),
+    str_data_ptr(item.rel_path),
+    item.rel_path.length().to_int64(),
+    str_data_ptr(item.name),
+    item.name.length().to_int64(),
+    item.proj,
+    item.stereo,
+    item.resume_sec,
+  )
+}
+
+pub fn cmd_list(root : String, path : String) -> Unit {
+  c_prism_cmd_list(
+    str_data_ptr(root),
+    root.length().to_int64(),
+    str_data_ptr(path),
+    path.length().to_int64(),
+  )
+}
+
+pub fn cmd_toggle_play() -> Unit { c_prism_cmd_action(1, 0, 0.0) }
+pub fn cmd_seek_abs(sec : Double) -> Unit { c_prism_cmd_action(2, 0, sec) }
+pub fn cmd_seek_rel(delta : Double) -> Unit { c_prism_cmd_action(3, 0, delta) }
+pub fn cmd_stop() -> Unit { c_prism_cmd_action(4, 0, 0.0) }
+pub fn cmd_set_mode(proj : Int, stereo : Int) -> Unit { c_prism_cmd_action(5, proj * 16 + stereo, 0.0) }
+pub fn cmd_set_distance(d : Double) -> Unit { c_prism_cmd_action(6, 0, d) }
+pub fn cmd_set_pitch(deg : Double) -> Unit { c_prism_cmd_action(7, 0, deg) }
+pub fn cmd_set_swap_eyes(swap : Bool) -> Unit { c_prism_cmd_action(8, if swap { 1 } else { 0 }, 0.0) }
+pub fn cmd_recenter() -> Unit { c_prism_cmd_action(9, 0, 0.0) }
+pub fn cmd_set_hz(hz : Double) -> Unit { c_prism_cmd_action(10, 0, hz) }
+pub fn cmd_hide_hud() -> Unit { c_prism_cmd_action(11, 0, 0.0) }
+pub fn cmd_refresh() -> Unit { c_prism_cmd_action(12, 0, 0.0) }
+pub fn cmd_restart() -> Unit { c_prism_cmd_action(13, 0, 0.0) }
+pub fn cmd_next_part() -> Unit { c_prism_cmd_action(14, 0, 0.0) }
+pub fn cmd_set_popover(open : Bool) -> Unit { c_prism_cmd_action(15, if open { 1 } else { 0 }, 0.0) }
+pub fn cmd_set_force_mono(mono : Bool) -> Unit { c_prism_cmd_action(16, if mono { 1 } else { 0 }, 0.0) }
+pub fn cmd_set_view_mode(folder_mode : Bool) -> Unit { c_prism_cmd_action(17, if folder_mode { 1 } else { 0 }, 0.0) }
+pub fn cmd_rescan_all() -> Unit { c_prism_cmd_action(18, 0, 0.0) }
+pub fn cmd_rescan_local() -> Unit { c_prism_cmd_action(19, 0, 0.0) }
+pub fn cmd_set_lang_mode(mode : Int) -> Unit { c_prism_cmd_action(20, mode, 0.0) }
+pub fn cmd_set_sub_enabled(on : Bool) -> Unit { c_prism_cmd_action(21, if on { 1 } else { 0 }, 0.0) }
+pub fn cmd_select_sub_track(idx : Int) -> Unit { c_prism_cmd_action(22, idx, 0.0) }
+pub fn cmd_generate_ai_subs() -> Unit { c_prism_cmd_action(23, 0, 0.0) }
+pub fn cmd_cancel_ai_subs() -> Unit { c_prism_cmd_action(24, 0, 0.0) }
+pub fn cmd_set_sub_dist(d : Double) -> Unit { c_prism_cmd_action(25, 0, d) }
+pub fn cmd_set_sub_height(deg : Double) -> Unit { c_prism_cmd_action(26, 0, deg) }
+pub fn cmd_set_sub_scale(s : Double) -> Unit { c_prism_cmd_action(27, 0, s) }
+pub fn cmd_set_sub_offset(sec : Double) -> Unit { c_prism_cmd_action(28, 0, sec) }
+pub fn cmd_scan_dlna() -> Unit { c_prism_cmd_action(29, 0, 0.0) }
+
+pub fn state_gen() -> Int { c_prism_state_gen() }
+pub fn pointer_x() -> Double { c_prism_pointer_x() }
+
+pub fn state_snapshot(out : FixedArray[Double]) -> Unit {
+  c_prism_state_snapshot(array_data_ptr(out))
+}
+
+pub fn state_text(slot : Int) -> String {
+  let p = c_prism_state_text(slot)
+  let s = cstr_to_str(p)
+  ptr_free(p)
+  s
+}
+
+fn split_by(s : String, sep : Int) -> Array[String] {
+  let out : Array[String] = []
+  let n = s.length()
+  let mut start = 0
+  let mut i = 0
+  while i <= n {
+    if i == n || s[i] == sep {
+      out.push(s.slice(start, i))
+      start = i + 1
+    }
+    i = i + 1
+  }
+  out
+}
+
+fn parse_int_or(s : String, fallback : Int) -> Int {
+  let n = s.length()
+  if n == 0 {
+    return fallback
+  }
+  let mut neg = false
+  let mut i = 0
+  if s[0] == 45 {
+    neg = true
+    i = 1
+  }
+  let mut acc = 0
+  let mut any = false
+  while i < n {
+    let c = s[i]
+    if c >= 48 && c <= 57 {
+      acc = acc * 10 + (c - 48)
+      any = true
+    } else {
+      break
+    }
+    i = i + 1
+  }
+  if !any { fallback } else if neg { -acc } else { acc }
+}
+
+fn parse_double_or(s : String, fallback : Double) -> Double {
+  let n = s.length()
+  if n == 0 {
+    return fallback
+  }
+  let mut neg = false
+  let mut i = 0
+  if s[0] == 45 {
+    neg = true
+    i = 1
+  }
+  let mut whole = 0.0
+  let mut frac = 0.0
+  let mut div = 1.0
+  let mut seen_dot = false
+  let mut any = false
+  while i < n {
+    let c = s[i]
+    if c >= 48 && c <= 57 {
+      let d = (c - 48).to_double()
+      if seen_dot {
+        div = div * 10.0
+        frac = frac + d / div
+      } else {
+        whole = whole * 10.0 + d
+      }
+      any = true
+    } else if c == 46 && !seen_dot {
+      seen_dot = true
+    } else {
+      break
+    }
+    i = i + 1
+  }
+  if !any { fallback } else if neg { -(whole + frac) } else { whole + frac }
+}
+
+pub fn parse_roots(raw : String) -> Array[RootTab] {
+  let out : Array[RootTab] = []
+  if raw.length() == 0 {
+    return out
+  }
+  let lines = split_by(raw, 10)
+  let mut i = 0
+  while i < lines.length() {
+    let line = lines[i]
+    if line.length() > 0 {
+      let cols = split_by(line, 9)
+      if cols.length() >= 2 {
+        let cnt = if cols.length() >= 3 { parse_int_or(cols[2], 0) } else { 0 }
+        out.push(RootTab::{ id: cols[0], label: cols[1], count: cnt })
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+pub fn parse_items(raw : String) -> Array[MediaItem] {
+  let out : Array[MediaItem] = []
+  if raw.length() == 0 {
+    return out
+  }
+  let lines = split_by(raw, 10)
+  let mut i = 0
+  while i < lines.length() {
+    let line = lines[i]
+    if line.length() > 0 {
+      let cols = split_by(line, 9)
+      if cols.length() >= 12 {
+        let parts = if cols.length() >= 13 { parse_int_or(cols[12], 1) } else { 1 }
+        let r_id = if cols.length() >= 14 { cols[13] } else { "" }
+        out.push(MediaItem::{
+          is_dir: cols[0] == "D",
+          name: cols[1],
+          rel_path: cols[2],
+          thumb_url: cols[3],
+          size_label: cols[4],
+          dur_sec: parse_double_or(cols[5], 0.0),
+          resume_sec: parse_double_or(cols[6], 0.0),
+          width: parse_int_or(cols[7], 0),
+          height: parse_int_or(cols[8], 0),
+          proj: parse_int_or(cols[9], 0),
+          stereo: parse_int_or(cols[10], 0),
+          badge: cols[11],
+          parts: parts,
+          root_id: r_id,
+        })
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+pub fn parse_conn_info(raw : String) -> ConnInfo {
+  let cols = split_by(raw, 9)
+  ConnInfo::{
+    server_name: if cols.length() >= 1 { cols[0] } else { "" },
+    server_url: if cols.length() >= 2 { cols[1] } else { "" },
+    method: if cols.length() >= 3 && cols[2].length() > 0 { cols[2] } else { "UDP" },
+    ping_ms: if cols.length() >= 4 { parse_int_or(cols[3], 0) } else { 0 },
+    pc_count: if cols.length() >= 5 { parse_int_or(cols[4], 0) } else { 0 },
+    local_count: if cols.length() >= 6 { parse_int_or(cols[5], 0) } else { 0 },
+    error_msg: if cols.length() >= 7 { cols[6] } else { "" },
+    net_count: if cols.length() >= 8 { parse_int_or(cols[7], 0) } else { 0 },
+    dlna_count: if cols.length() >= 9 { parse_int_or(cols[8], 0) } else { 0 },
+  }
+}
+
+pub fn parse_sub_tracks(raw : String) -> Array[SubTrackItem] {
+  let out : Array[SubTrackItem] = []
+  if raw.length() == 0 {
+    return out
+  }
+  let lines = split_by(raw, 10)
+  let mut i = 0
+  let mut idx = 0
+  while i < lines.length() {
+    let line = lines[i]
+    if line.length() > 0 {
+      let cols = split_by(line, 9)
+      if cols.length() >= 2 {
+        out.push(SubTrackItem::{
+          idx: idx,
+          id: cols[0],
+          label: cols[1],
+          kind: if cols.length() >= 3 { cols[2] } else { "external" },
+          complete: if cols.length() >= 4 { cols[3] != "0" } else { true },
+        })
+        idx = idx + 1
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+pub fn format_time(sec : Double) -> String {
+  let s_all = if sec < 0.0 { 0 } else { sec.to_int() }
+  let h = s_all / 3600
+  let m = (s_all % 3600) / 60
+  let s = s_all % 60
+  let ms = if m < 10 { "0\{m}" } else { "\{m}" }
+  let ss = if s < 10 { "0\{s}" } else { "\{s}" }
+  if h > 0 { "\{h}:\{ms}:\{ss}" } else { "\{ms}:\{ss}" }
+}
+
+pub fn format_remaining(dur_sec : Double, resume_sec : Double, en : Bool) -> String {
+  let rem = dur_sec - resume_sec
+  if rem <= 60.0 {
+    if en { "<1m left" } else { "即将看完" }
+  } else {
+    let mins = (rem / 60.0).to_int()
+    if mins >= 60 {
+      let h = mins / 60
+      let m = mins % 60
+      if en {
+        if m > 0 { "\{h}h \{m}m left" } else { "\{h}h left" }
+      } else {
+        if m > 0 { "剩 \{h} 小时 \{m} 分" } else { "剩 \{h} 小时" }
+      }
+    } else {
+      if en { "\{mins}m left" } else { "剩 \{mins} 分" }
+    }
+  }
+}
