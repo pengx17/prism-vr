@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PrismVR — Meta Quest 3 原生 8K VR 影院播放器</title>
+<meta name="description" content="专为 Meta Quest 3 打造的开源原生 8K60 VR180 / 3D / 2D 播放器。OpenXR 零拷贝播放、曲面 VR 字幕与本地 GPU AI 双语翻译、SMB/WebDAV/DLNA/Jellyfin 直连。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='24' height='24' rx='6' fill='%230b0d14' stroke='none'/%3E%3Cpath d='M10 4L17 18H3Z'/%3E%3Cpath d='M1 12.5L6.6 11'/%3E%3Cpath d='M13.6 11L23 7.5' stroke='%237dd3fc'/%3E%3Cpath d='M14.2 12.3L23 12' stroke='%23c4b5fd'/%3E%3Cpath d='M14.8 13.6L23 16.5' stroke='%23f9a8d4'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #07090f;
+  --surface: #0f121b;
+  --surface-2: #151925;
+  --hair: rgba(255, 255, 255, 0.08);
+  --hair-hi: rgba(255, 255, 255, 0.16);
+  --t1: #f4f6fb;
+  --t2: #9aa3b6;
+  --t3: #687186;
+  --accent: #38bdf8;
+  --green: #34d399;
+  --cta-bg: #f5f7fc;
+  --cta-fg: #090b10;
+  --radius: 20px;
+  --font: "Inter", "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+html {
+  background: var(--bg);
+  color: var(--t1);
+  font: 400 16px/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg);
+  min-width: 320px;
+  overflow-x: hidden;
+  position: relative;
+}
+
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+img { display: block; max-width: 100%; }
+
+.atmo {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 820px;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(52% 40% at 50% 18%, rgba(56, 189, 248, 0.13), transparent 72%),
+    radial-gradient(40% 34% at 72% 28%, rgba(167, 139, 250, 0.10), transparent 70%),
+    radial-gradient(36% 30% at 28% 30%, rgba(52, 211, 153, 0.07), transparent 70%);
+}
+.atmo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 68% 55% at 50% 18%, rgba(0,0,0,0.6), transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 55% at 50% 18%, rgba(0,0,0,0.6), transparent 78%);
+}
+
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px;
+  position: relative;
+  z-index: 2;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 60px;
+  background: rgba(7, 9, 15, 0.78);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border-bottom: 1px solid var(--hair);
+}
+.nav {
+  max-width: 1080px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.brand-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t2);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--hair);
+}
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-size: 14px;
+  color: var(--t2);
+}
+.nav-links a:hover { color: var(--t1); }
+.lang-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t2);
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--hair);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.lang-btn:hover {
+  color: var(--t1);
+  background: rgba(255,255,255,0.11);
+  border-color: var(--hair-hi);
+}
+
+.hero {
+  padding: 72px 0 44px;
+  text-align: center;
+}
+.pill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #cbd5e1;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--hair);
+  margin-bottom: 22px;
+}
+.pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.7);
+}
+h1 {
+  font-size: clamp(36px, 5.4vw, 56px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+  max-width: 780px;
+  margin: 0 auto 18px;
+  background: linear-gradient(180deg, #ffffff 35%, #b8c4db 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.subtitle {
+  font-size: clamp(15.5px, 2vw, 18px);
+  color: var(--t2);
+  max-width: 660px;
+  margin: 0 auto 34px;
+  line-height: 1.65;
+}
+
+.dl-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 24px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 650;
+  transition: transform 0.14s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.btn:active { transform: scale(0.975); }
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: 0 10px 30px -8px rgba(255,255,255,0.28);
+}
+.btn-primary:hover {
+  background: #ffffff;
+  transform: translateY(-1px);
+}
+.btn-secondary {
+  background: rgba(255,255,255,0.07);
+  color: var(--t1);
+  border: 1px solid var(--hair-hi);
+}
+.btn-secondary:hover {
+  background: rgba(255,255,255,0.12);
+  transform: translateY(-1px);
+}
+.btn-meta {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.68;
+}
+.hero-note {
+  font-size: 13px;
+  color: var(--t3);
+  margin-bottom: 44px;
+}
+.hero-note a {
+  color: var(--t2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hero-note a:hover { color: var(--t1); }
+
+.stage {
+  max-width: 960px;
+  margin: 0 auto;
+}
+.stage-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--hair);
+  margin-bottom: 18px;
+}
+.stage-tab {
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t2);
+  transition: background 0.16s, color 0.16s;
+}
+.stage-tab:hover { color: var(--t1); }
+.stage-tab.active {
+  background: rgba(255,255,255,0.16);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.18);
+}
+.stage-frame {
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0b0d14;
+  border: 1px solid var(--hair-hi);
+  box-shadow: 0 36px 90px -20px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.04);
+  aspect-ratio: 16 / 10;
+  position: relative;
+}
+.stage-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+section {
+  padding: 64px 0;
+}
+.sec-head {
+  margin-bottom: 28px;
+}
+.sec-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+h2 {
+  font-size: clamp(24px, 3.2vw, 32px);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  margin-bottom: 8px;
+}
+.sec-desc {
+  font-size: 15px;
+  color: var(--t2);
+  max-width: 640px;
+}
+
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+}
+.card-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid var(--hair);
+  margin-bottom: 14px;
+  color: var(--t1);
+}
+.card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  letter-spacing: -0.015em;
+}
+.card p {
+  font-size: 14px;
+  color: var(--t2);
+  line-height: 1.65;
+}
+
+.install-stack {
+  display: grid;
+  gap: 18px;
+}
+.step-card {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  padding: 26px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+}
+.step-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.step-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  flex-shrink: 0;
+}
+.step-title h3 {
+  font-size: 18px;
+  font-weight: 700;
+}
+.methods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.method {
+  background: var(--surface-2);
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.method-tag {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+.method h4 {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+.method p {
+  font-size: 13.5px;
+  color: var(--t2);
+  line-height: 1.55;
+}
+
+.cmd-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #080a10;
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 13px;
+  color: #e2e8f0;
+  overflow-x: auto;
+}
+.cmd-box code { white-space: nowrap; }
+.copy-btn {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t2);
+  background: rgba(255,255,255,0.07);
+  border: 1px solid var(--hair);
+  transition: background 0.14s, color 0.14s;
+}
+.copy-btn:hover { color: #fff; background: rgba(255,255,255,0.14); }
+
+.tip {
+  font-size: 13.5px;
+  color: var(--t2);
+  padding: 12px 15px;
+  border-radius: 12px;
+  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.22);
+}
+.tip strong { color: #a7f3d0; }
+
+.pc-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.pc-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--t2);
+}
+.pc-list li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.pc-list li::before {
+  content: "•";
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.ctrl-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.ctrl-item {
+  background: var(--surface-2);
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  padding: 14px;
+}
+.ctrl-key {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 4px;
+}
+.ctrl-val {
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.checksums {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t3);
+  display: grid;
+  gap: 6px;
+  overflow-x: auto;
+}
+.checksums b { color: var(--t2); font-weight: 600; }
+
+footer {
+  border-top: 1px solid var(--hair);
+  padding: 28px 0 44px;
+  font-size: 13px;
+  color: var(--t3);
+}
+.foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.foot-links {
+  display: flex;
+  gap: 18px;
+}
+.foot-links a:hover { color: var(--t1); }
+
+@media (max-width: 860px) {
+  .grid-4, .methods, .pc-grid, .ctrl-grid { grid-template-columns: 1fr; }
+  .nav-links .hide-sm { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="atmo" aria-hidden="true"></div>
+
+<header>
+  <div class="nav">
+    <a class="brand" href="#">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 4L17 18H3Z"/>
+        <path d="M1 12.5L6.6 11"/>
+        <path d="M13.6 11L23 7.5" stroke="#7dd3fc"/>
+        <path d="M14.2 12.3L23 12" stroke="#c4b5fd"/>
+        <path d="M14.8 13.6L23 16.5" stroke="#f9a8d4"/>
+      </svg>
+      <span>PrismVR</span>
+      <span class="brand-badge">v0.3.1</span>
+    </a>
+    <nav class="nav-links">
+      <a class="hide-sm" href="#features" data-zh="特性" data-en="Features">特性</a>
+      <a href="#install" data-zh="安装方式" data-en="Install">安装方式</a>
+      <a href="https://github.com/pengx17/prism-vr" target="_blank" rel="noopener">GitHub</a>
+      <button class="lang-btn" id="langBtn" type="button">English</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="pill-tag">
+      <span class="pill-dot"></span>
+      <span data-zh="开源免费 · Meta Quest 3 / 3S / Pro / 2 · OpenXR 原生" data-en="Open Source · Meta Quest 3 / 3S / Pro / 2 · Native OpenXR">开源免费 · Meta Quest 3 / 3S / Pro / 2 · OpenXR 原生</span>
+    </div>
+    <h1 data-zh="为 Quest 3 打造的原生 8K VR 影院" data-en="Native 8K VR Cinema Player for Meta Quest 3">为 Quest 3 打造的原生 8K VR 影院</h1>
+    <p class="subtitle" data-zh="MediaCodec 零拷贝直出 OpenXR、曲面 VR 字幕与本地 GPU AI 双语翻译、SMB / WebDAV / DLNA / Jellyfin 局域网直连。轻巧纯粹，躺着看也顺手。" data-en="Zero-copy 8K60 OpenXR playback, curved VR subtitles with local GPU AI bilingual translation, and direct SMB / WebDAV / DLNA / Jellyfin streaming. Built for lying down.">MediaCodec 零拷贝直出 OpenXR、曲面 VR 字幕与本地 GPU AI 双语翻译、SMB / WebDAV / DLNA / Jellyfin 局域网直连。轻巧纯粹，躺着看也顺手。</p>
+
+    <div class="dl-row">
+      <a class="btn btn-primary" href="/dl/PrismVR-Quest3.apk" download>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span data-zh="下载 Quest 3 安装包 (APK)" data-en="Download Quest 3 APK">下载 Quest 3 安装包 (APK)</span>
+        <span class="btn-meta">v0.3.1 · 33.7 MB</span>
+      </a>
+      <a class="btn btn-secondary" href="/dl/prism-server-windows-x64.exe" download>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span data-zh="下载 Windows PC 服务端" data-en="Download Windows PC Server">下载 Windows PC 服务端</span>
+        <span class="btn-meta">8.3 MB</span>
+      </a>
+    </div>
+    <p class="hero-note">
+      <span data-zh="Cloudflare R2 全球直链分发 · 首次安装请看下方" data-en="Served via Cloudflare R2 · First time sideloading? See the ">Cloudflare R2 全球直链分发 · 首次安装请看下方</span>
+      <a href="#install" data-zh="3 分钟安装指南" data-en="3-minute install guide">3 分钟安装指南</a>
+    </p>
+
+    <div class="stage">
+      <div class="stage-tabs" role="tablist">
+        <button class="stage-tab active" type="button" data-img="img/library.png" data-zh="片库与 Liquid Glass" data-en="Library & Liquid Glass">片库与 Liquid Glass</button>
+        <button class="stage-tab" type="button" data-img="img/subtitles_popover.png" data-zh="VR 字幕 V2 & 播放" data-en="VR Subtitles V2 & HUD">VR 字幕 V2 & 播放</button>
+        <button class="stage-tab" type="button" data-img="img/settings.png" data-zh="网络源与设置" data-en="Network & Settings">网络源与设置</button>
+        <button class="stage-tab" type="button" data-img="img/pc_dashboard.png" data-zh="PC 媒体服务端" data-en="PC Media Server">PC 媒体服务端</button>
+      </div>
+      <div class="stage-frame">
+        <img id="stageImg" src="img/library.png" alt="PrismVR Interface">
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="sec-head">
+      <div class="sec-kicker" data-zh="核心亮点" data-en="HIGHLIGHTS">核心亮点</div>
+      <h2 data-zh="每一帧都为 VR 观影打磨" data-en="Engineered for Effortless VR Cinema">每一帧都为 VR 观影打磨</h2>
+      <p class="sec-desc" data-zh="去掉订阅墙与杂乱参数，把 8K 解码、曲面字幕和卧床手感做到开箱即用。" data-en="No subscriptions, no bloat — just zero-copy 8K playback, spatial subtitles, and comfortable controls.">去掉订阅墙与杂乱参数，把 8K 解码、曲面字幕和卧床手感做到开箱即用。</p>
+    </div>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="card-ico">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        </div>
+        <h3 data-zh="8K60 零拷贝 OpenXR 硬解" data-en="Zero-Copy 8K60 OpenXR Playback">8K60 零拷贝 OpenXR 硬解</h3>
+        <p data-zh="ExoPlayer Media3 解码帧直出 OpenXR Equirect2KHR / Quad 合成层，无额外着色器拷贝；自动识别 VR180 / 360° / 3D / 2D，智能匹配 72 / 90 / 120Hz 刷新率，自动拼接多段影片。" data-en="Streams MediaCodec output straight into OpenXR Equirect2KHR / Quad layers with zero GPU copy. Auto-detects VR180/360°/3D/2D, matches 72/90/120Hz display refresh, and merges multi-part movies seamlessly.">ExoPlayer Media3 解码帧直出 OpenXR Equirect2KHR / Quad 合成层，无额外着色器拷贝；自动识别 VR180 / 360° / 3D / 2D，智能匹配 72 / 90 / 120Hz 刷新率，自动拼接多段影片。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-ico">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="5" width="20" height="14" rx="3"/><line x1="6" y1="13" x2="12" y2="13"/><line x1="14" y1="13" x2="18" y2="13"/><line x1="6" y1="16" x2="15" y2="16"/></svg>
+        </div>
+        <h3 data-zh="曲面 VR 字幕 V2 + 本地 GPU AI 翻译" data-en="Curved VR Subtitles V2 & Local AI">曲面 VR 字幕 V2 + 本地 GPU AI 翻译</h3>
+        <p data-zh="独立 OpenXR 柱面曲面层贴合 VR180 球面，±12° 死区随视线柔顺跟随，默认无底柔白防眩光；配合 PC 端本地 whisper.cpp + llama.cpp 一键生成双语字幕，支持后台空闲预生成，玩全屏游戏自动暂停释放显存。" data-en="Hardware-curved OpenXR Cylinder layer with ±12° lazy gaze follow and anti-glare floating text. Pair with the Windows PC server for offline local-GPU whisper.cpp + llama.cpp bilingual subtitles and idle pre-generation.">独立 OpenXR 柱面曲面层贴合 VR180 球面，±12° 死区随视线柔顺跟随，默认无底柔白防眩光；配合 PC 端本地 whisper.cpp + llama.cpp 一键生成双语字幕，支持后台空闲预生成，玩全屏游戏自动暂停释放显存。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-ico">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M2 12h20"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+        </div>
+        <h3 data-zh="全协议局域网与 NAS 直连" data-en="Direct LAN & NAS Protocols">全协议局域网与 NAS 直连</h3>
+        <p data-zh="原生支持 SMB2/3、WebDAV、DLNA 自动发现、Jellyfin / Emby 与 Quest 本机存储。在 PC 控制台配一次账号，Quest 自动同步持久化，关掉电脑也能直连 NAS 播 8K。" data-en="Built-in SMB2/3, WebDAV, zero-config DLNA discovery, Jellyfin/Emby, and local Quest storage. Configure credentials once in the PC dashboard and Quest syncs them for standalone NAS streaming.">原生支持 SMB2/3、WebDAV、DLNA 自动发现、Jellyfin / Emby 与 Quest 本机存储。在 PC 控制台配一次账号，Quest 自动同步持久化，关掉电脑也能直连 NAS 播 8K。</p>
+      </div>
+
+      <div class="card">
+        <div class="card-ico">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </div>
+        <h3 data-zh="卧床友好 + Liquid Glass 交互" data-en="Lie-Down Ergonomics & Liquid Glass UI">卧床友好 + Liquid Glass 交互</h3>
+        <p data-zh="居中自动跟随躺姿仰角，盲操握把+摇杆随时拉近拉远视野，12pt 防手抖死区杜绝误触；基于 Pion/Invar 原生 GLES3 与 Liquid Glass 物理弹簧控件，90/120Hz 丝滑跟手。" data-en="Pitch-aware recenter for lying down, blind-mode Grip + Stick view zoom, 12pt jitter deadzone, and native Pion/Invar GLES3 Liquid Glass controls with damped spring physics at 90/120Hz.">居中自动跟随躺姿仰角，盲操握把+摇杆随时拉近拉远视野，12pt 防手抖死区杜绝误触；基于 Pion/Invar 原生 GLES3 与 Liquid Glass 物理弹簧控件，90/120Hz 丝滑跟手。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="sec-head">
+      <div class="sec-kicker" data-zh="安装方式" data-en="INSTALLATION">安装方式</div>
+      <h2 data-zh="3 分钟装好开始看片" data-en="Up and Running in 3 Minutes">3 分钟装好开始看片</h2>
+      <p class="sec-desc" data-zh="PrismVR 为开源侧载应用（无需商店审核），任选下面一种方式安装 APK 即可；PC 服务端为可选组件。" data-en="PrismVR sideloads directly onto Meta Quest 3 (and Quest 3S / Pro / 2). The Windows PC server is optional.">PrismVR 为开源侧载应用（无需商店审核），任选下面一种方式安装 APK 即可；PC 服务端为可选组件。</p>
+    </div>
+
+    <div class="install-stack">
+      <div class="step-card">
+        <div class="step-top">
+          <div class="step-title">
+            <span class="step-num">1</span>
+            <h3 data-zh="安装 PrismVR 到 Meta Quest 3（三选一）" data-en="Install PrismVR APK on Meta Quest 3 (Pick One)">安装 PrismVR 到 Meta Quest 3（三选一）</h3>
+          </div>
+          <a class="copy-btn" href="/dl/PrismVR-Quest3.apk" download data-zh="下载 PrismVR-Quest3.apk" data-en="Download PrismVR-Quest3.apk">下载 PrismVR-Quest3.apk</a>
+        </div>
+
+        <div class="methods">
+          <div class="method">
+            <span class="method-tag" data-zh="最简单 · 推荐" data-en="Easiest · Recommended">最简单 · 推荐</span>
+            <h4 data-zh="方式 A：SideQuest 拖入安装" data-en="Method A: SideQuest Drag & Drop">方式 A：SideQuest 拖入安装</h4>
+            <p data-zh="1. 在手机 Meta Horizon App 中开启头显「开发者模式」。2. USB 线连接电脑并打开 SideQuest。3. 将下载好的 PrismVR-Quest3.apk 直接拖进 SideQuest 窗口即自动装好。" data-en="1. Enable Developer Mode in the Meta Horizon mobile app. 2. Connect Quest via USB and open SideQuest. 3. Drag PrismVR-Quest3.apk into SideQuest to install.">1. 在手机 Meta Horizon App 中开启头显「开发者模式」。2. USB 线连接电脑并打开 SideQuest。3. 将下载好的 PrismVR-Quest3.apk 直接拖进 SideQuest 窗口即自动装好。</p>
+          </div>
+
+          <div class="method">
+            <span class="method-tag" data-zh="极速 · 开发者" data-en="Fastest · CLI">极速 · 开发者</span>
+            <h4 data-zh="方式 B：ADB 命令行安装" data-en="Method B: ADB Command Line">方式 B：ADB 命令行安装</h4>
+            <p data-zh="已装 Android Platform-Tools 时，USB 或无线 ADB 连上头显后执行下方一条命令即可（覆盖升级保留所有配置与观看进度）：" data-en="With Android Platform-Tools installed over USB or Wireless ADB, run one command (upgrades preserve all settings & progress):">已装 Android Platform-Tools 时，USB 或无线 ADB 连上头显后执行下方一条命令即可（覆盖升级保留所有配置与观看进度）：</p>
+            <div class="cmd-box">
+              <code id="adbCmd">adb install -r PrismVR-Quest3.apk</code>
+              <button class="copy-btn" type="button" data-copy="adbCmd" data-zh="复制" data-en="Copy">复制</button>
+            </div>
+          </div>
+
+          <div class="method">
+            <span class="method-tag" data-zh="免电脑" data-en="No PC Needed">免电脑</span>
+            <h4 data-zh="方式 C：Quest 浏览器直装" data-en="Method C: Directly on Quest">方式 C：Quest 浏览器直装</h4>
+            <p data-zh="在 Quest 内置浏览器打开本页下载 APK，然后通过已装的 Mobile VR Station、CX File Explorer 或 Lightning Launcher 找到 Downloads 里的 APK 点击安装。" data-en="Open this page in Quest Browser to download the APK, then install it from Downloads using Mobile VR Station, CX File Explorer, or Lightning Launcher.">在 Quest 内置浏览器打开本页下载 APK，然后通过已装的 Mobile VR Station、CX File Explorer 或 Lightning Launcher 找到 Downloads 里的 APK 点击安装。</p>
+          </div>
+        </div>
+
+        <div class="tip" data-zh="<strong>如何打开：</strong>装完后戴上 Quest，进入「应用库」→ 点击右上角筛选 → 选择 <strong>未知来源（Unknown Sources）</strong> → 点击 <strong>PrismVR</strong> 启动。首次打开请允许访问本地视频权限。" data-en="<strong>Where to find it:</strong> In Quest App Library, open the top-right filter menu → choose <strong>Unknown Sources</strong> → launch <strong>PrismVR</strong>. Grant video storage permission on first launch."><strong>如何打开：</strong>装完后戴上 Quest，进入「应用库」→ 点击右上角筛选 → 选择 <strong>未知来源（Unknown Sources）</strong> → 点击 <strong>PrismVR</strong> 启动。首次打开请允许访问本地视频权限。</div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-top">
+          <div class="step-title">
+            <span class="step-num">2</span>
+            <h3 data-zh="运行 Windows PC 媒体服务（可选：直连电脑片库 + 本地 GPU AI 字幕）" data-en="Run Windows PC Media Server (Optional: LAN Library + Local AI Subtitles)">运行 Windows PC 媒体服务（可选：直连电脑片库 + 本地 GPU AI 字幕）</h3>
+          </div>
+          <a class="copy-btn" href="/dl/prism-server-windows-x64.exe" download data-zh="下载 prism-server.exe" data-en="Download prism-server.exe">下载 prism-server.exe</a>
+        </div>
+
+        <div class="pc-grid">
+          <ul class="pc-list">
+            <li data-zh="纯 Go 单文件便携程序，双击直接静默常驻 Windows 右下角系统托盘，无黑框弹窗；可在托盘菜单开启开机自启。" data-en="Single portable Go binary. Double-click to run silently in the Windows system tray (zero console window) with optional autostart.">纯 Go 单文件便携程序，双击直接静默常驻 Windows 右下角系统托盘，无黑框弹窗；可在托盘菜单开启开机自启。</li>
+            <li data-zh="浏览器打开 http://127.0.0.1:1339/ 添加本地视频目录、配置 SMB / WebDAV / Jellyfin 网络源，或一键按需下载本地 AI 字幕引擎。" data-en="Open http://127.0.0.1:1339/ to add video folders, configure SMB/WebDAV/Jellyfin sources, or download local AI subtitle workers in one click.">浏览器打开 http://127.0.0.1:1339/ 添加本地视频目录、配置 SMB / WebDAV / Jellyfin 网络源，或一键按需下载本地 AI 字幕引擎。</li>
+            <li data-zh="内置 UDP 13399 局域网自动发现，Quest 3 同 Wi-Fi 下打开 PrismVR 自动秒连，无需输入 IP 地址。" data-en="UDP :13399 LAN auto-discovery connects Quest 3 automatically on the same Wi-Fi — zero IP typing.">内置 UDP 13399 局域网自动发现，Quest 3 同 Wi-Fi 下打开 PrismVR 自动秒连，无需输入 IP 地址。</li>
+          </ul>
+          <div style="display:grid;gap:10px;">
+            <div style="font-size:13px;color:var(--t2);" data-zh="如需视频缩略图与 AI 字幕提取音轨，请确保本机已安装 FFmpeg：" data-en="For thumbnails and AI subtitle audio extraction, install FFmpeg once:">如需视频缩略图与 AI 字幕提取音轨，请确保本机已安装 FFmpeg：</div>
+            <div class="cmd-box">
+              <code id="ffCmd">winget install Gyan.FFmpeg</code>
+              <button class="copy-btn" type="button" data-copy="ffCmd" data-zh="复制" data-en="Copy">复制</button>
+            </div>
+            <div style="font-size:12.5px;color:var(--t3);" data-zh="如 Windows 防火墙首次弹窗，请勾选「专用网络」放行 1339 端口。" data-en="Allow port 1339 on Private Networks if Windows Firewall prompts on first run.">如 Windows 防火墙首次弹窗，请勾选「专用网络」放行 1339 端口。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-top" style="margin-bottom:12px;">
+          <div class="step-title">
+            <span class="step-num">3</span>
+            <h3 data-zh="Quest 手柄盲操速查" data-en="Quest Controller Quick Reference">Quest 手柄盲操速查</h3>
+          </div>
+        </div>
+        <div class="ctrl-grid">
+          <div class="ctrl-item">
+            <div class="ctrl-key" data-zh="扳机 Trigger / A·X" data-en="Trigger / A·X">扳机 Trigger / A·X</div>
+            <div class="ctrl-val" data-zh="唤出或收起 HUD · 暂停/继续" data-en="Toggle HUD · Play / Pause">唤出或收起 HUD · 暂停/继续</div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-key" data-zh="摇杆左右 / 上下" data-en="Stick Left·Right / Up·Down">摇杆左右 / 上下</div>
+            <div class="ctrl-val" data-zh="快进快退 10s（长推滑条）· 调仰角" data-en="Seek ±10s (hold scrub) · Video Pitch">快进快退 10s（长推滑条）· 调仰角</div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-key" data-zh="按住握把 Grip + 摇杆上下" data-en="Hold Grip + Stick Up·Down">按住握把 Grip + 摇杆上下</div>
+            <div class="ctrl-val" data-zh="盲操直接推远 / 拉近视野距离" data-en="Blind-mode view distance zoom">盲操直接推远 / 拉近视野距离</div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-key" data-zh="长按摇杆 / 长按 B·Y" data-en="Hold Stick Click / Hold B·Y">长按摇杆 / 长按 B·Y</div>
+            <div class="ctrl-val" data-zh="按当前头姿居中 · 返回片库" data-en="Recenter to gaze · Back to library">按当前头姿居中 · 返回片库</div>
+          </div>
+        </div>
+
+        <div class="checksums">
+          <div><b>PrismVR-Quest3.apk (v0.3.1, 35,381,963 B)</b> · SHA-256: 2b273e9361ca360ee8d6ff86fc7ae9d22ef8f3630a0f91659638d275dff2c0d3</div>
+          <div><b>prism-server-windows-x64.exe (v0.3.1, 8,665,600 B)</b> · SHA-256: ef760d14fc511999164c607f5b712135cacb491a4ec8bd6aa69b6400692ed1b4</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-row">
+    <div data-zh="PrismVR · 开源 MIT 协议 · 基于 OpenXR、Media3 与 Pion/Invar 构建" data-en="PrismVR · MIT Open Source · Built with OpenXR, Media3 & Pion/Invar">PrismVR · 开源 MIT 协议 · 基于 OpenXR、Media3 与 Pion/Invar 构建</div>
+    <div class="foot-links">
+      <a href="/dl/latest.json">latest.json</a>
+      <a href="https://github.com/pengx17/prism-vr" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/pengx17/prism-vr/issues" target="_blank" rel="noopener">Issues</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const tabs = document.querySelectorAll('.stage-tab');
+  const stageImg = document.getElementById('stageImg');
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      stageImg.src = tab.dataset.img;
+    });
+  });
+
+  let lang = (navigator.language || 'zh').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  const langBtn = document.getElementById('langBtn');
+  function applyLang(l) {
+    lang = l;
+    document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+    document.title = l === 'zh'
+      ? 'PrismVR — Meta Quest 3 原生 8K VR 影院播放器'
+      : 'PrismVR — Native 8K VR Cinema Player for Meta Quest 3';
+    langBtn.textContent = l === 'zh' ? 'English' : '中文';
+    document.querySelectorAll('[data-zh]').forEach(el => {
+      const val = el.dataset[l];
+      if (val !== undefined) {
+        if (val.includes('<strong>')) el.innerHTML = val;
+        else el.textContent = val;
+      }
+    });
+  }
+  langBtn.addEventListener('click', () => applyLang(lang === 'zh' ? 'en' : 'zh'));
+  applyLang(lang);
+
+  document.querySelectorAll('[data-copy]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const target = document.getElementById(btn.dataset.copy);
+      if (!target) return;
+      try {
+        await navigator.clipboard.writeText(target.textContent.trim());
+        const prev = btn.textContent;
+        btn.textContent = lang === 'zh' ? '已复制' : 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      } catch (_) {}
+    });
+  });
+})();
+</script>
+</body>
+</html>

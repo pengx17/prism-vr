@@ -1,0 +1,11 @@
+{
+  "name": "prismvr",
+  "compatibility_date": "2026-12-01",
+  "pages_build_output_dir": "./site",
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "prismvr"
+    }
+  ]
+}
