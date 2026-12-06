@@ -39,6 +39,7 @@ Built from the ground up for **zero-copy 8K60 VR180 playback**, **lie-down VR er
 - **Local GPU First, OpenAI-Compatible Everything**:
   - **ASR**: on-demand `whisper.cpp` (CUDA / CPU) + **Silero VAD v6.2** + `-mc 0` anti-hallucination filtering, or any OpenAI-compatible `/v1/audio/transcriptions` endpoint.
   - **Translation**: ephemeral local `llama.cpp` Vulkan (`Qwen3-8B-Q4_K_M` — zero cloud upload, zero over-censorship, unloads VRAM immediately when finished) or any OpenAI-compatible `/v1/chat/completions` endpoint (LM Studio, Ollama, DeepSeek, OpenAI, etc.).
+  - **Background Library Pre-Generation (Windows PC)**: batch pre-generate and cache bilingual subtitles for your entire library (or newly added downloads automatically) while your PC is idle — skips external/cached subtitles, auto-pauses and frees GPU VRAM during fullscreen games (`SHQueryUserNotificationState`), yields immediately if Quest 3 triggers a live job, and uses `CREATE_NO_WINDOW` with zero console popups.
   - **Priority Chunk Generation**: triggering AI subtitles mid-playback prioritizes chunks starting from your current timestamp and hot-loads cues without restarting the 8K video stream.
 - **VR Comfort Controls**: live sliders for **Depth (`0.8m–3.0m`)**, **Height (`-30°..+10°`)**, **Size (`70%–150%`)**, and **Sync Offset (`-5.0s..+5.0s`)**.
 

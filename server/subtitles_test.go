@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseSRTVTTASS(t *testing.T) {
@@ -214,3 +216,170 @@ func TestNetworkSourcesCRUDAndSync(t *testing.T) {
 		t.Fatalf("delete failed: code=%d remaining=%d", recDel.Code, len(srv.snapshotNetworkSources()))
 	}
 }
+
+func makeTestPregenServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	mediaDir := filepath.Join(tmp, "media")
+	dataDir := filepath.Join(tmp, "data")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{
+		dataDir:  dataDir,
+		thumbDir: filepath.Join(dataDir, "thumbs"),
+		roots:    []RootDef{{ID: "r1", Label: "Test", Dir: mediaDir}},
+		meta:     make(map[string]VideoMeta),
+		state:    make(map[string]VideoState),
+		subCfg:   defaultSubtitleConfig(),
+	}
+	srv.subCfg.TranslateEnabled = false
+	srv.subs = newSubtitleManager(srv)
+	return srv, mediaDir
+}
+
+func writeFakeCache(t *testing.T, sm *SubtitleManager, videoPath string) {
+	t.Helper()
+	fp, cacheDir, err := sm.cacheDirForFile(videoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(cacheDir, "cues.orig.json"), []byte(`[{"s":1000,"e":2000,"t":"hi"}]`), 0o644)
+	metaBytes, _ := json.Marshal(SubCacheMeta{Fingerprint: fp, Complete: true, Rev: 1})
+	_ = os.WriteFile(filepath.Join(cacheDir, "meta.json"), metaBytes, 0o644)
+}
+
+func TestPregenSkipsExternalAndCachedAndProcessesPending(t *testing.T) {
+	srv, mediaDir := makeTestPregenServer(t)
+	vidA := filepath.Join(mediaDir, "a_ext.mp4")
+	vidB := filepath.Join(mediaDir, "b_cached.mp4")
+	vidC := filepath.Join(mediaDir, "c_pending.mp4")
+	vidD := filepath.Join(mediaDir, "d_pending.mp4")
+	for _, p := range []string{vidA, vidB, vidC, vidD} {
+		_ = os.WriteFile(p, []byte("video-data-"+filepath.Base(p)), 0o644)
+	}
+	_ = os.WriteFile(filepath.Join(mediaDir, "a_ext.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nhello\n"), 0o644)
+	writeFakeCache(t, srv.subs, vidB)
+
+	var processed []string
+	srv.subs.pregenRunner = func(ctx context.Context, fullPath string, cfg SubtitleConfig, _ **ephemeralLlama, _ func(int, string, string)) (int, error) {
+		processed = append(processed, filepath.Base(fullPath))
+		writeFakeCache(t, srv.subs, fullPath)
+		return 1, nil
+	}
+
+	oldPoll := pregenPollInterval
+	pregenPollInterval = 15 * time.Millisecond
+	defer func() { pregenPollInterval = oldPoll }()
+
+	oldFs := fullscreenCheckFn
+	fullscreenCheckFn = func() bool { return false }
+	defer func() { fullscreenCheckFn = oldFs }()
+
+	st, err := srv.subs.startPregen("", false)
+	if err != nil {
+		t.Fatalf("startPregen failed: %v", err)
+	}
+	if st.TotalParts != 4 || st.CachedParts != 2 || st.QueuedCount != 2 {
+		t.Fatalf("unexpected initial stats: %+v", st)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur := srv.subs.snapshotPregenStatus()
+		if !cur.Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(processed) != 2 || processed[0] != "c_pending.mp4" || processed[1] != "d_pending.mp4" {
+		t.Fatalf("expected [c_pending.mp4 d_pending.mp4], got %v", processed)
+	}
+	pending, total, cached := srv.subs.scanPregenCandidates("", false)
+	if len(pending) != 0 || total != 4 || cached != 4 {
+		t.Fatalf("expected 4/4 cached, got pending=%d total=%d cached=%d", len(pending), total, cached)
+	}
+}
+
+func TestPregenPausesOnFullscreenAndResumesOnDesktop(t *testing.T) {
+	srv, mediaDir := makeTestPregenServer(t)
+	vid := filepath.Join(mediaDir, "game_test.mp4")
+	_ = os.WriteFile(vid, []byte("video-data-game"), 0o644)
+
+	var isFs atomic.Bool
+	oldFs := fullscreenCheckFn
+	fullscreenCheckFn = func() bool { return isFs.Load() }
+	defer func() { fullscreenCheckFn = oldFs }()
+
+	oldPoll := pregenPollInterval
+	pregenPollInterval = 15 * time.Millisecond
+	defer func() { pregenPollInterval = oldPoll }()
+
+	started := make(chan struct{}, 2)
+	var attempts atomic.Int32
+	srv.subs.pregenRunner = func(ctx context.Context, fullPath string, cfg SubtitleConfig, _ **ephemeralLlama, _ func(int, string, string)) (int, error) {
+		n := attempts.Add(1)
+		started <- struct{}{}
+		if n == 1 {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}
+		writeFakeCache(t, srv.subs, fullPath)
+		return 1, nil
+	}
+
+	if _, err := srv.subs.startPregen("", false); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	isFs.Store(true)
+
+	deadline := time.Now().Add(2 * time.Second)
+	sawFsPause := false
+	for time.Now().Before(deadline) {
+		st := srv.subs.snapshotPregenStatus()
+		if st.Paused && st.PauseReason == "fullscreen" {
+			sawFsPause = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !sawFsPause {
+		t.Fatalf("expected fullscreen auto-pause, got %+v", srv.subs.snapshotPregenStatus())
+	}
+
+	isFs.Store(false)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !srv.subs.snapshotPregenStatus().Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if attempts.Load() < 2 || !srv.subs.hasCompleteSubtitles(vid, srv.getSubtitleConfig()) {
+		t.Fatalf("expected resume and completion after exiting fullscreen, attempts=%d", attempts.Load())
+	}
+}
+
+func TestPregenSkipsFreshlyModifiedFileOnAutoScan(t *testing.T) {
+	srv, mediaDir := makeTestPregenServer(t)
+	fresh := filepath.Join(mediaDir, "downloading.mp4")
+	stable := filepath.Join(mediaDir, "ready.mp4")
+	_ = os.WriteFile(fresh, []byte("downloading"), 0o644)
+	_ = os.WriteFile(stable, []byte("ready"), 0o644)
+	oldTime := time.Now().Add(-2 * time.Minute)
+	_ = os.Chtimes(stable, oldTime, oldTime)
+
+	autoPending, total, _ := srv.subs.scanPregenCandidates("", true)
+	if total != 2 || len(autoPending) != 1 || autoPending[0].BaseName != "ready.mp4" {
+		t.Fatalf("auto scan should skip fresh file: total=%d pending=%+v", total, autoPending)
+	}
+	manualPending, _, _ := srv.subs.scanPregenCandidates("", false)
+	if len(manualPending) != 2 {
+		t.Fatalf("manual scan should include both files, got %d", len(manualPending))
+	}
+}
+

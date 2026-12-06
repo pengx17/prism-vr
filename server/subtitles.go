@@ -107,9 +107,35 @@ type SubtitleConfigPublic struct {
 	LlamaBin         string `json:"llamaBin"`
 	LlamaModel       string `json:"llamaModel"`
 	TranslateURL     string `json:"translateUrl"`
-	HasTranslateKey  bool   `json:"hasTranslateKey"`
-	TranslateModel   string `json:"translateModel"`
-	TargetLang       string `json:"targetLang"`
+	HasTranslateKey   bool   `json:"hasTranslateKey"`
+	TranslateModel    string `json:"translateModel"`
+	TargetLang        string `json:"targetLang"`
+	AutoPregen        bool   `json:"autoPregen"`
+	PauseOnFullscreen bool   `json:"pauseOnFullscreen"`
+}
+
+type SubPregenState struct {
+	Running     bool   `json:"running"`
+	Paused      bool   `json:"paused"`
+	PauseReason string `json:"pauseReason,omitempty"`
+	AutoEnabled bool   `json:"autoEnabled"`
+	RootFilter  string `json:"rootFilter,omitempty"`
+	TotalParts  int    `json:"totalParts"`
+	CachedParts int    `json:"cachedParts"`
+	QueuedCount int    `json:"queuedCount"`
+	DoneCount   int    `json:"doneCount"`
+	FailedCount int    `json:"failedCount"`
+	CurrentFile string `json:"currentFile,omitempty"`
+	CurrentRoot string `json:"currentRoot,omitempty"`
+	CurrentPct  int    `json:"currentPct"`
+	Message     string `json:"message,omitempty"`
+}
+
+type pregenItem struct {
+	RootID   string
+	RelPath  string
+	FullPath string
+	BaseName string
 }
 
 type SubtitleAssetStatus struct {
@@ -131,6 +157,7 @@ type SubtitleEngineStatus struct {
 	LlamaModelReady bool                  `json:"llamaModelReady"`
 	Config          SubtitleConfigPublic  `json:"config"`
 	Job             SubJobState           `json:"job"`
+	Pregen          SubPregenState        `json:"pregen"`
 	Download        DownloadState         `json:"download"`
 	Assets          []SubtitleAssetStatus `json:"assets"`
 }
@@ -148,6 +175,18 @@ type SubtitleManager struct {
 	dlMu     sync.Mutex
 	dl       DownloadState
 	dlCancel context.CancelFunc
+
+	pregenMu          sync.Mutex
+	pregen            SubPregenState
+	pregenQueue       []pregenItem
+	pregenCancel      context.CancelFunc
+	pregenItemCancel  context.CancelFunc
+	pregenWake        chan struct{}
+	pregenFailed      map[string]time.Time
+	pregenStatsAt     time.Time
+	pregenTotalParts  int
+	pregenCachedParts int
+	pregenRunner      func(ctx context.Context, fullPath string, cfg SubtitleConfig, sharedLlama **ephemeralLlama, onProgress func(int, string, string)) (int, error)
 }
 
 var curatedAssets = []DownloadAsset{
@@ -243,10 +282,12 @@ var curatedAssets = []DownloadAsset{
 
 func newSubtitleManager(srv *Server) *SubtitleManager {
 	sm := &SubtitleManager{
-		srv:      srv,
-		subsDir:  filepath.Join(srv.dataDir, "subs"),
-		engDir:   filepath.Join(srv.dataDir, "engines"),
-		modelDir: filepath.Join(srv.dataDir, "models"),
+		srv:          srv,
+		subsDir:      filepath.Join(srv.dataDir, "subs"),
+		engDir:       filepath.Join(srv.dataDir, "engines"),
+		modelDir:     filepath.Join(srv.dataDir, "models"),
+		pregenWake:   make(chan struct{}, 1),
+		pregenFailed: make(map[string]time.Time),
 	}
 	_ = os.MkdirAll(sm.subsDir, 0o755)
 	_ = os.MkdirAll(sm.engDir, 0o755)
@@ -363,11 +404,14 @@ func (sm *SubtitleManager) buildStatus() SubtitleEngineStatus {
 			LlamaBin:         cfg.LlamaBin,
 			LlamaModel:       cfg.LlamaModel,
 			TranslateURL:     cfg.TranslateURL,
-			HasTranslateKey:  cfg.TranslateKey != "",
-			TranslateModel:   cfg.TranslateModel,
-			TargetLang:       cfg.TargetLang,
+			HasTranslateKey:   cfg.TranslateKey != "",
+			TranslateModel:    cfg.TranslateModel,
+			TargetLang:        cfg.TargetLang,
+			AutoPregen:        cfg.autoPregenEnabled(),
+			PauseOnFullscreen: cfg.pauseOnFullscreenEnabled(),
 		},
 		Job:      jobCopy,
+		Pregen:   sm.snapshotPregenStatus(),
 		Download: dlCopy,
 		Assets:   assets,
 	}
@@ -978,6 +1022,7 @@ func (sm *SubtitleManager) startGenerateJob(rootID, relPath string, partIndex in
 	snapshot := sm.job
 	sm.jobMu.Unlock()
 
+	sm.preemptPregenForForeground()
 	sm.srv.addLog(fmt.Sprintf("开始 AI 字幕生成：%s (%s)", filepath.Base(fullPath), cfg.SourceLang))
 	go sm.runGenerateJob(ctx, fullPath, cfg, startAtMs)
 	return snapshot, nil
@@ -993,6 +1038,7 @@ func (sm *SubtitleManager) cancelJob() {
 	sm.job.Phase = "cancelled"
 	sm.job.Message = "已取消"
 	sm.jobMu.Unlock()
+	sm.wakePregen()
 }
 
 type audioChunk struct {
@@ -1034,7 +1080,39 @@ func buildPriorityChunks(totalMs, startAtMs int64) []audioChunk {
 }
 
 func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, cfg SubtitleConfig, startAtMs int64) {
-	failJob := func(err error) {
+	defer func() {
+		sm.invalidatePregenStats()
+		sm.wakePregen()
+	}()
+	var localLlama *ephemeralLlama
+	defer func() {
+		if localLlama != nil {
+			localLlama.Close()
+		}
+	}()
+
+	onProgress := func(pct int, phase, msg string) {
+		sm.setJobState(func(j *SubJobState) {
+			if phase != "" {
+				j.Phase = phase
+			}
+			if pct >= 0 {
+				j.Progress = pct
+			}
+			if msg != "" {
+				j.Message = msg
+			}
+		})
+	}
+	onChunk := func(done, total int) {
+		sm.setJobState(func(j *SubJobState) {
+			j.ChunkDone = done
+			j.ChunkTotal = total
+		})
+	}
+
+	cueCount, err := sm.runGenerateCore(ctx, fullPath, cfg, startAtMs, &localLlama, onProgress, onChunk)
+	if err != nil {
 		if ctx.Err() != nil {
 			sm.setJobState(func(j *SubJobState) {
 				j.Running = false
@@ -1050,22 +1128,39 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 			j.Error = err.Error()
 			j.Message = "生成失败"
 		})
+		return
 	}
 
+	sm.srv.addLog(fmt.Sprintf("AI 字幕生成完成：%s（%d 句）", filepath.Base(fullPath), cueCount))
+	sm.setJobState(func(j *SubJobState) {
+		j.Running = false
+		j.Phase = "done"
+		j.Progress = 100
+		j.Message = fmt.Sprintf("完成，共 %d 条字幕", cueCount)
+		j.Error = ""
+	})
+}
+
+func (sm *SubtitleManager) runGenerateCore(
+	ctx context.Context,
+	fullPath string,
+	cfg SubtitleConfig,
+	startAtMs int64,
+	sharedLlama **ephemeralLlama,
+	onProgress func(pct int, phase, msg string),
+	onChunk func(done, total int),
+) (int, error) {
 	fp, cacheDir, err := sm.cacheDirForFile(fullPath)
 	if err != nil {
-		failJob(err)
-		return
+		return 0, err
 	}
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		failJob(err)
-		return
+		return 0, err
 	}
 
 	tmpDir, err := os.MkdirTemp("", "prismvr-sub-*")
 	if err != nil {
-		failJob(err)
-		return
+		return 0, err
 	}
 	defer os.RemoveAll(tmpDir)
 
@@ -1078,20 +1173,23 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 	}
 
 	chunks := buildPriorityChunks(totalMs, startAtMs)
-	sm.setJobState(func(j *SubJobState) {
-		j.ChunkTotal = len(chunks)
-		j.ChunkDone = 0
-	})
+	if onChunk != nil {
+		onChunk(0, len(chunks))
+	}
 
 	canTranslate := cfg.TranslateEnabled && ((cfg.TranslateMode == "openai_http" && cfg.TranslateURL != "") ||
 		(cfg.TranslateMode == "local_llama" && sm.resolveLlamaBin(cfg) != "" && sm.resolveModelPath(cfg.LlamaModel) != ""))
 
-	var llamaProc *ephemeralLlama
-	defer func() {
-		if llamaProc != nil {
-			llamaProc.Close()
-		}
-	}()
+	var ownLlama *ephemeralLlama
+	llamaPtr := sharedLlama
+	if llamaPtr == nil {
+		llamaPtr = &ownLlama
+		defer func() {
+			if ownLlama != nil {
+				ownLlama.Close()
+			}
+		}()
+	}
 
 	var allOrig []SubCue
 	var allTr []SubCue
@@ -1143,27 +1241,21 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 	var maxCovered int64
 	for ci, ch := range chunks {
 		if ctx.Err() != nil {
-			failJob(ctx.Err())
-			return
+			return 0, ctx.Err()
 		}
 		basePct := int(float64(ci) / float64(len(chunks)) * 90.0)
-		sm.setJobState(func(j *SubJobState) {
-			j.Phase = "extracting"
-			j.Progress = basePct + 3
-			j.Message = fmt.Sprintf("提取第 %d/%d 段音频...", ci+1, len(chunks))
-		})
+		if onProgress != nil {
+			onProgress(basePct+3, "extracting", fmt.Sprintf("提取第 %d/%d 段音频...", ci+1, len(chunks)))
+		}
 
 		wavPath := filepath.Join(tmpDir, fmt.Sprintf("chunk_%d.wav", ch.Index))
 		if err := sm.extractChunkWAV(ctx, fullPath, wavPath, ch.StartMs, ch.DurMs); err != nil {
-			failJob(fmt.Errorf("ffmpeg 提取音频失败: %w", err))
-			return
+			return 0, fmt.Errorf("ffmpeg 提取音频失败: %w", err)
 		}
 
-		sm.setJobState(func(j *SubJobState) {
-			j.Phase = "transcribing"
-			j.Progress = basePct + int(45.0/float64(len(chunks)))
-			j.Message = fmt.Sprintf("AI 语音识别第 %d/%d 段...", ci+1, len(chunks))
-		})
+		if onProgress != nil {
+			onProgress(basePct+int(45.0/float64(len(chunks))), "transcribing", fmt.Sprintf("AI 语音识别第 %d/%d 段...", ci+1, len(chunks)))
+		}
 
 		var chunkCues []SubCue
 		if cfg.ASREngine == "openai_http" {
@@ -1173,8 +1265,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 		}
 		_ = os.Remove(wavPath)
 		if err != nil {
-			failJob(err)
-			return
+			return 0, err
 		}
 		chunkCues = cleanAndDedupeCues(chunkCues)
 		allOrig = append(allOrig, chunkCues...)
@@ -1184,27 +1275,27 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 		publishCache(false, maxCovered)
 
 		if canTranslate && len(chunkCues) > 0 {
-			sm.setJobState(func(j *SubJobState) {
-				j.Phase = "translating"
-				j.Progress = basePct + int(75.0/float64(len(chunks)))
-				j.Message = fmt.Sprintf("AI 翻译第 %d/%d 段 (%d 句)...", ci+1, len(chunks), len(chunkCues))
-			})
+			if onProgress != nil {
+				onProgress(basePct+int(75.0/float64(len(chunks))), "translating", fmt.Sprintf("AI 翻译第 %d/%d 段 (%d 句)...", ci+1, len(chunks), len(chunkCues)))
+			}
 			endpointURL := cfg.TranslateURL
 			apiKey := cfg.TranslateKey
 			modelName := cfg.TranslateModel
 			if cfg.TranslateMode == "local_llama" {
-				if llamaProc == nil {
-					sm.setJobState(func(j *SubJobState) {
-						j.Message = "正在启动本地 Vulkan 翻译模型..."
-					})
-					llamaProc, err = startEphemeralLlama(ctx, sm.resolveLlamaBin(cfg), sm.resolveModelPath(cfg.LlamaModel))
-					if err != nil {
-						sm.srv.addLog("本地翻译模型启动失败，保留原文轨道：" + err.Error())
+				if *llamaPtr == nil {
+					if onProgress != nil {
+						onProgress(-1, "translating", "正在启动本地 Vulkan 翻译模型...")
+					}
+					lp, lerr := startEphemeralLlama(ctx, sm.resolveLlamaBin(cfg), sm.resolveModelPath(cfg.LlamaModel))
+					if lerr != nil {
+						sm.srv.addLog("本地翻译模型启动失败，保留原文轨道：" + lerr.Error())
 						canTranslate = false
+					} else {
+						*llamaPtr = lp
 					}
 				}
-				if llamaProc != nil {
-					endpointURL = llamaProc.BaseURL
+				if *llamaPtr != nil {
+					endpointURL = (*llamaPtr).BaseURL
 					apiKey = ""
 					modelName = "local"
 				}
@@ -1223,21 +1314,16 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 			}
 		}
 
-		sm.setJobState(func(j *SubJobState) {
-			j.ChunkDone = ci + 1
-			j.Progress = int(float64(ci+1) / float64(len(chunks)) * 95.0)
-		})
+		if onChunk != nil {
+			onChunk(ci+1, len(chunks))
+		}
+		if onProgress != nil {
+			onProgress(int(float64(ci+1)/float64(len(chunks))*95.0), "", "")
+		}
 	}
 
 	publishCache(true, totalMs)
-	sm.srv.addLog(fmt.Sprintf("AI 字幕生成完成：%s（%d 句）", filepath.Base(fullPath), len(cleanAndDedupeCues(allOrig))))
-	sm.setJobState(func(j *SubJobState) {
-		j.Running = false
-		j.Phase = "done"
-		j.Progress = 100
-		j.Message = fmt.Sprintf("完成，共 %d 条字幕", len(cleanAndDedupeCues(allOrig)))
-		j.Error = ""
-	})
+	return len(cleanAndDedupeCues(allOrig)), nil
 }
 
 func (sm *SubtitleManager) extractChunkWAV(ctx context.Context, videoPath, wavPath string, startMs, durMs int64) error {

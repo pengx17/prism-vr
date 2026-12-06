@@ -39,6 +39,7 @@
 - **本地 GPU 优先 + 全面兼容 OpenAI 接口**：
   - **语音识别 (ASR)**：管理页按需下载 `whisper.cpp`（CUDA / CPU）+ **Silero VAD v6.2** + `-mc 0` 防静音幻觉复读，也支持任意 OpenAI 兼容 `/v1/audio/transcriptions` 接口。
   - **AI 翻译**：默认通过本机 `llama.cpp` Vulkan 按需拉起 `Qwen3-8B-Q4_K_M`（完全本地零上传、零审查拒答、译完即释放显存），也可接入 LM Studio / Ollama / 任意云端 `/v1/chat/completions` 接口。
+  - **Windows 后台片库预生成队列**：在电脑空闲时一键批量预生成整库字幕（可选开启新片自动巡检入队），自动跳过外挂与已缓存视频，通过 Windows `SHQueryUserNotificationState` 检测全屏游戏时自动暂停并释放 GPU 显存，Quest 端手动触发时立即让路插队，全程 `CREATE_NO_WINDOW` 零黑框。
   - **当前位置优先分块出字**：看片途中点「AI 生成字幕」优先识别当前播放点所在分段，边出字边热加载，**不中断、不重缓冲 8K 视频流**。
 - **VR 字幕舒适度调节**：实时调节**深度距离 (`0.8m–3.0m`)**、**垂直高度 (`-30°..+10°`)**、**字体大小 (`70%–150%`)** 与 **时间偏移 (`-5.0s..+5.0s`)**。
 

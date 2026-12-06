@@ -80,8 +80,9 @@ var (
 	procCreateIconFromResourceEx = modUser32.NewProc("CreateIconFromResourceEx")
 	procDestroyIcon              = modUser32.NewProc("DestroyIcon")
 
-	procShellNotifyIconW = modShell32.NewProc("Shell_NotifyIconW")
-	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
+	procShellNotifyIconW             = modShell32.NewProc("Shell_NotifyIconW")
+	procShellExecuteW                = modShell32.NewProc("ShellExecuteW")
+	procSHQueryUserNotificationState = modShell32.NewProc("SHQueryUserNotificationState")
 
 	procRegOpenKeyExW    = modAdvapi32.NewProc("RegOpenKeyExW")
 	procRegQueryValueExW = modAdvapi32.NewProc("RegQueryValueExW")
@@ -145,6 +146,15 @@ func hideCmdWindow(cmd *exec.Cmd) {
 func isChineseSystemLocale() bool {
 	lang, _, _ := procGetUserDefaultUILanguage.Call()
 	return (lang & 0x3FF) == 0x04
+}
+
+func isUserBusyFullscreen() bool {
+	var state uint32
+	hr, _, _ := procSHQueryUserNotificationState.Call(uintptr(unsafe.Pointer(&state)))
+	if hr != 0 {
+		return false
+	}
+	return state == 2 || state == 3 || state == 4
 }
 
 func getAutostartEnabled() bool {

@@ -13,6 +13,7 @@ func browseFolderSupported() bool       { return false }
 func getAutostartEnabled() bool         { return false }
 func setAutostartEnabled(bool) error    { return nil }
 func hideCmdWindow(*exec.Cmd)           {}
+func isUserBusyFullscreen() bool        { return false }
 func pickFolderDialog() (string, error) { return "", fmt.Errorf("unsupported on %s", runtime.GOOS) }
 
 func openURLInBrowser(target string) {

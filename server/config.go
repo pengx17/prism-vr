@@ -33,21 +33,38 @@ type SubtitleConfig struct {
 	LlamaModel       string `json:"llamaModel"`
 	TranslateURL     string `json:"translateUrl,omitempty"`
 	TranslateKey     string `json:"translateKey,omitempty"`
-	TranslateModel   string `json:"translateModel,omitempty"`
-	TargetLang       string `json:"targetLang"`
+	TranslateModel    string `json:"translateModel,omitempty"`
+	TargetLang        string `json:"targetLang"`
+	AutoPregen        *bool  `json:"autoPregen,omitempty"`
+	PauseOnFullscreen *bool  `json:"pauseOnFullscreen,omitempty"`
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (c SubtitleConfig) autoPregenEnabled() bool {
+	return c.AutoPregen != nil && *c.AutoPregen
+}
+
+func (c SubtitleConfig) pauseOnFullscreenEnabled() bool {
+	if c.PauseOnFullscreen == nil {
+		return true
+	}
+	return *c.PauseOnFullscreen
 }
 
 func defaultSubtitleConfig() SubtitleConfig {
 	return SubtitleConfig{
-		ASREngine:        "whisper_cpp",
-		WhisperModel:     "ggml-large-v3-q5_0.bin",
-		VADModel:         "ggml-silero-v6.2.0.bin",
-		SourceLang:       "ja",
-		ASRApiModel:      "whisper-1",
-		TranslateEnabled: true,
-		TranslateMode:    "local_llama",
-		LlamaModel:       "Qwen3-8B-Q4_K_M.gguf",
-		TargetLang:       "zh-CN",
+		ASREngine:         "whisper_cpp",
+		WhisperModel:      "ggml-large-v3-q5_0.bin",
+		VADModel:          "ggml-silero-v6.2.0.bin",
+		SourceLang:        "ja",
+		ASRApiModel:       "whisper-1",
+		TranslateEnabled:  true,
+		TranslateMode:     "local_llama",
+		LlamaModel:        "Qwen3-8B-Q4_K_M.gguf",
+		TargetLang:        "zh-CN",
+		AutoPregen:        boolPtr(false),
+		PauseOnFullscreen: boolPtr(true),
 	}
 }
 
@@ -84,6 +101,12 @@ func normalizeSubtitleConfig(c SubtitleConfig) SubtitleConfig {
 	c.TranslateURL = strings.TrimRight(strings.TrimSpace(c.TranslateURL), "/")
 	c.TranslateKey = strings.TrimSpace(c.TranslateKey)
 	c.TranslateModel = strings.TrimSpace(c.TranslateModel)
+	if c.AutoPregen == nil {
+		c.AutoPregen = boolPtr(false)
+	}
+	if c.PauseOnFullscreen == nil {
+		c.PauseOnFullscreen = boolPtr(true)
+	}
 	return c
 }
 
@@ -310,6 +333,12 @@ func (s *Server) updateSubtitleConfig(next SubtitleConfig) SubtitleConfig {
 		next.TranslateKey = cur.TranslateKey
 	} else if next.TranslateKey == "__CLEAR__" {
 		next.TranslateKey = ""
+	}
+	if next.AutoPregen == nil {
+		next.AutoPregen = cur.AutoPregen
+	}
+	if next.PauseOnFullscreen == nil {
+		next.PauseOnFullscreen = cur.PauseOnFullscreen
 	}
 	norm := normalizeSubtitleConfig(next)
 	s.subCfg = norm

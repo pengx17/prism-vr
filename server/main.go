@@ -1189,6 +1189,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/admin/subs/status", s.handleAdminSubsStatus)
 	mux.HandleFunc("/api/admin/subs/config", s.handleAdminSubsConfig)
 	mux.HandleFunc("/api/admin/subs/download", s.handleAdminSubsDownload)
+	mux.HandleFunc("/api/admin/subs/pregen", s.handleAdminSubsPregen)
 	mux.HandleFunc("/api/admin/subs/export", s.handleAdminSubsExport)
 	return mux
 }
@@ -1240,6 +1241,7 @@ func main() {
 	srv.loadCaches()
 	srv.addLog(fmt.Sprintf("服务已启动 · 监听 %s · %d 个媒体目录", *addr, len(srv.snapshotRoots())))
 	go srv.prewarmRoots()
+	srv.subs.startPregenWatcher()
 	startDiscoveryResponder(srv, port)
 
 	httpSrv := &http.Server{Handler: srv.routes()}

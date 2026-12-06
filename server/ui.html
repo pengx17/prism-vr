@@ -310,6 +310,49 @@
         <div class="progress-bar"><div class="progress-fill" id="dlBar" style="width:0%;"></div></div>
       </div>
 
+      <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:15px;padding:15px 16px;margin-bottom:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="setting-title" data-i18n="pregenTitle">后台预生成片库字幕</span>
+              <span class="badge ok" id="pregenCoverage">-- / --</span>
+              <span class="badge" id="pregenStateBadge" style="display:none;"></span>
+            </div>
+            <div class="setting-sub" data-i18n="pregenDesc">在电脑空闲时提前算好并缓存双语字幕，戴上 Quest 3 打开直接 0 秒出字（跳过外挂与已缓存）</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <select class="select" id="pregenRootSel" style="width:auto;min-width:130px;padding:7px 10px;"></select>
+            <button class="btn btn-primary btn-sm" id="btnPregenStart" onclick="pregenAction('start')" data-i18n="pregenStart">一键预生成全部</button>
+            <button class="btn btn-sm" id="btnPregenPause" style="display:none;" onclick="pregenAction('pause')" data-i18n="pregenPause">暂停</button>
+            <button class="btn btn-primary btn-sm" id="btnPregenResume" style="display:none;" onclick="pregenAction('resume')" data-i18n="pregenResume">继续</button>
+            <button class="btn btn-sm btn-danger" id="btnPregenCancel" style="display:none;" onclick="pregenAction('cancel')" data-i18n="pregenCancel">停止</button>
+          </div>
+        </div>
+
+        <div class="progress-box" id="pregenBox" style="margin-bottom:10px;">
+          <div class="progress-top">
+            <span id="pregenText"></span>
+            <span id="pregenCount" style="color:var(--ink-50);"></span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="pregenBar" style="width:0%;"></div></div>
+        </div>
+
+        <div class="setting-row" style="padding:8px 0;">
+          <div>
+            <div class="setting-title" style="font-size:13px;" data-i18n="autoPregenTitle">新片自动后台预生成</div>
+            <div class="setting-sub" style="font-size:12px;" data-i18n="autoPregenSub">每 45 秒巡检媒体库，新下载完成的视频自动静默入队生成</div>
+          </div>
+          <button class="toggle" id="btnAutoPregen" onclick="togglePregenOpt('autoPregen')" aria-label="Auto Pre-generate"></button>
+        </div>
+        <div class="setting-row" style="padding:8px 0 0;">
+          <div>
+            <div class="setting-title" style="font-size:13px;" data-i18n="fsPauseTitle">全屏游戏时自动暂停（保护 GPU）</div>
+            <div class="setting-sub" style="font-size:12px;" data-i18n="fsPauseSub">检测到全屏游戏/独占应用时自动暂停并释放显存，退回桌面后自动续跑</div>
+          </div>
+          <button class="toggle" id="btnFsPause" onclick="togglePregenOpt('pauseOnFullscreen')" aria-label="Pause on Fullscreen"></button>
+        </div>
+      </div>
+
       <div class="sub-grid">
         <div class="sub-field">
           <label data-i18n="asrEngineLabel">语音识别引擎 (ASR)</label>
@@ -478,6 +521,26 @@ const I18N = {
     installed: '已安装',
     download: '下载',
     downloading: '下载中',
+    pregenTitle: '后台预生成片库字幕',
+    pregenDesc: '在电脑空闲时提前算好并缓存双语字幕，戴上 Quest 3 打开直接 0 秒出字（跳过外挂与已缓存）',
+    pregenStart: '一键预生成全部',
+    pregenPause: '暂停',
+    pregenResume: '继续',
+    pregenCancel: '停止',
+    pregenAllRoots: '全部媒体目录',
+    pregenCachedLabel: '已缓存',
+    pregenRunning: '预生成中',
+    pregenPausedUser: '已暂停',
+    pregenPausedFs: '全屏游戏暂停中',
+    pregenPausedFg: 'Quest 优先中',
+    autoPregenTitle: '新片自动后台预生成',
+    autoPregenSub: '每 45 秒巡检媒体库，新下载完成的视频自动静默入队生成',
+    fsPauseTitle: '全屏游戏时自动暂停（保护 GPU）',
+    fsPauseSub: '检测到全屏游戏/独占应用时自动暂停并释放显存，退回桌面后自动续跑',
+    pregenStartedToast: '已开始后台预生成字幕队列',
+    pregenPausedToast: '已暂停预生成并释放显存',
+    pregenResumedToast: '已恢复预生成队列',
+    pregenCancelledToast: '已停止预生成队列',
     settingsTitle: '服务设置',
     settingsDesc: '配置保存在本地，无需命令行参数即可常驻托盘运行',
     hostNameTitle: '服务端名称',
@@ -547,6 +610,26 @@ const I18N = {
     installed: 'Installed',
     download: 'Download',
     downloading: 'Downloading',
+    pregenTitle: 'Background Library Pre-Generation',
+    pregenDesc: 'Pre-generate & cache bilingual subtitles while PC is idle for instant 0-second playback on Quest 3',
+    pregenStart: 'Pre-Generate All',
+    pregenPause: 'Pause',
+    pregenResume: 'Resume',
+    pregenCancel: 'Stop',
+    pregenAllRoots: 'All Folders',
+    pregenCachedLabel: 'Cached',
+    pregenRunning: 'Running',
+    pregenPausedUser: 'Paused',
+    pregenPausedFs: 'Paused (Fullscreen Game)',
+    pregenPausedFg: 'Yielded to Quest',
+    autoPregenTitle: 'Auto Pre-Generate New Videos',
+    autoPregenSub: 'Scans every 45s and silently queues newly finished downloads',
+    fsPauseTitle: 'Auto-Pause During Fullscreen Games',
+    fsPauseSub: 'Pauses and frees GPU VRAM whenever a fullscreen game is active, resumes on desktop',
+    pregenStartedToast: 'Background pre-generation started',
+    pregenPausedToast: 'Pre-generation paused and VRAM freed',
+    pregenResumedToast: 'Pre-generation resumed',
+    pregenCancelledToast: 'Pre-generation stopped',
     settingsTitle: 'Server Settings',
     settingsDesc: 'Settings persist locally and run silently in the system tray',
     hostNameTitle: 'Server Name',
@@ -750,6 +833,55 @@ function render() {
           : `<button class="btn btn-sm" ${dlBusy ? 'disabled' : ''} onclick="downloadAsset('${esc(a.id)}')">${t('download')}</button>`}
       </div>
     `).join('');
+
+    const pg = sub.pregen || {};
+    const pgCov = document.getElementById('pregenCoverage');
+    pgCov.textContent = `${t('pregenCachedLabel')} ${pg.cachedParts || 0} / ${pg.totalParts || 0}`;
+    const pgBadge = document.getElementById('pregenStateBadge');
+    if (pg.running) {
+      pgBadge.style.display = '';
+      if (pg.paused) {
+        pgBadge.className = 'badge warn';
+        pgBadge.textContent = pg.pauseReason === 'fullscreen' ? t('pregenPausedFs')
+          : (pg.pauseReason === 'foreground' ? t('pregenPausedFg') : t('pregenPausedUser'));
+      } else {
+        pgBadge.className = 'badge ok';
+        pgBadge.textContent = t('pregenRunning');
+      }
+    } else {
+      pgBadge.style.display = 'none';
+    }
+    const sel = document.getElementById('pregenRootSel');
+    const prevSel = sel.value;
+    const opts = [`<option value="">${esc(t('pregenAllRoots'))}</option>`]
+      .concat((state.roots || []).map(r => `<option value="${esc(r.id)}">${esc(r.label)} (${r.videoCount})</option>`));
+    const nextHtml = opts.join('');
+    if (sel.innerHTML !== nextHtml) {
+      sel.innerHTML = nextHtml;
+      if (prevSel) sel.value = prevSel;
+    }
+    const running = !!pg.running;
+    const userPaused = running && pg.paused && pg.pauseReason === 'user';
+    document.getElementById('btnPregenStart').style.display = running ? 'none' : '';
+    document.getElementById('btnPregenPause').style.display = (running && !userPaused) ? '' : 'none';
+    document.getElementById('btnPregenResume').style.display = userPaused ? '' : 'none';
+    document.getElementById('btnPregenCancel').style.display = running ? '' : 'none';
+    sel.disabled = running;
+
+    const pbox = document.getElementById('pregenBox');
+    if (running) {
+      pbox.classList.add('show');
+      const totalQueue = (pg.doneCount || 0) + (pg.failedCount || 0) + (pg.queuedCount || 0) + (pg.currentFile ? 1 : 0);
+      const finished = (pg.doneCount || 0) + (pg.failedCount || 0);
+      document.getElementById('pregenText').textContent = pg.message || pg.currentFile || t('pregenRunning');
+      document.getElementById('pregenCount').textContent = `${finished} / ${Math.max(1, totalQueue)}`;
+      const overallPct = totalQueue > 0 ? Math.min(100, Math.round(((finished + (pg.currentPct || 0) / 100) / totalQueue) * 100)) : 0;
+      document.getElementById('pregenBar').style.width = `${overallPct}%`;
+    } else {
+      pbox.classList.remove('show');
+    }
+    document.getElementById('btnAutoPregen').classList.toggle('on', !!(sub.config && sub.config.autoPregen));
+    document.getElementById('btnFsPause').classList.toggle('on', !(sub.config && sub.config.pauseOnFullscreen === false));
   }
 
   const hostInput = document.getElementById('inHostName');
@@ -917,6 +1049,51 @@ async function cancelSubJob() {
   await fetch('/api/subs/job', { method: 'DELETE' });
   showToast(t('jobCancelled'));
   await fetchStatus();
+}
+
+async function pregenAction(action) {
+  const rootId = document.getElementById('pregenRootSel').value || '';
+  const r = await fetch('/api/admin/subs/pregen', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, rootId })
+  });
+  if (!r.ok) { showToast(await r.text()); return; }
+  await fetchStatus();
+  const map = { start: 'pregenStartedToast', pause: 'pregenPausedToast', resume: 'pregenResumedToast', cancel: 'pregenCancelledToast' };
+  if (map[action]) showToast(t(map[action]));
+}
+
+async function togglePregenOpt(field) {
+  if (!state || !state.subtitles || !state.subtitles.config) return;
+  const cur = state.subtitles.config;
+  const payload = {
+    asrEngine: cur.asrEngine,
+    whisperBin: cur.whisperBin,
+    whisperModel: cur.whisperModel,
+    vadModel: cur.vadModel,
+    sourceLang: cur.sourceLang,
+    asrApiUrl: cur.asrApiUrl,
+    asrApiModel: cur.asrApiModel,
+    translateEnabled: cur.translateEnabled,
+    translateMode: cur.translateMode,
+    llamaBin: cur.llamaBin,
+    llamaModel: cur.llamaModel,
+    translateUrl: cur.translateUrl,
+    translateModel: cur.translateModel,
+    targetLang: cur.targetLang,
+    autoPregen: field === 'autoPregen' ? !cur.autoPregen : !!cur.autoPregen,
+    pauseOnFullscreen: field === 'pauseOnFullscreen' ? !cur.pauseOnFullscreen : !!cur.pauseOnFullscreen
+  };
+  const r = await fetch('/api/admin/subs/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (r.ok) {
+    await fetchStatus();
+    showToast(t('saved'));
+  } else {
+    showToast(await r.text());
+  }
 }
 
 async function saveHostName() {
