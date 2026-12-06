@@ -1,4 +1,5 @@
 import "kit"
+import "lg"
 import "motion"
 import "pixels"
 import "signals"
@@ -325,47 +326,79 @@ fn rgba_with_alpha(rgb_base : Int64, a_01 : Double) -> Int64 {
   (rgb_base & 0xFFFFFF00L) | a
 }
 
+fn mix_rgba(a : Int64, b : Int64, t : Double) -> Int64 {
+  let u = clamp_d(t, 0.0, 1.0)
+  let aa = ch(a, 0)
+  let ba = ch(b, 0)
+  let ar = if aa <= 0.5 { ch(b, 24) } else { ch(a, 24) }
+  let ag = if aa <= 0.5 { ch(b, 16) } else { ch(a, 16) }
+  let ab = if aa <= 0.5 { ch(b, 8) } else { ch(a, 8) }
+  let br = if ba <= 0.5 { ch(a, 24) } else { ch(b, 24) }
+  let bg = if ba <= 0.5 { ch(a, 16) } else { ch(b, 16) }
+  let bb = if ba <= 0.5 { ch(a, 8) } else { ch(b, 8) }
+  let r = (ar + (br - ar) * u).round().to_int().to_int64()
+  let g = (ag + (bg - ag) * u).round().to_int().to_int64()
+  let bl = (ab + (bb - ab) * u).round().to_int().to_int64()
+  let al = (aa + (ba - aa) * u).round().to_int().to_int64()
+  ((r & 0xFFL) << 24) | ((g & 0xFFL) << 16) | ((bl & 0xFFL) << 8) | (al & 0xFFL)
+}
+
+fn hover_eased(v : view::View, ms : Double) -> motion::Eased {
+  let hov = motion::Eased::new(if signals::untracked(fn() { v.pointed_in() }) { 1.0 } else { 0.0 })
+  v.reacts(fn() { v.pointed_in() }, at_start=false, fn(on) {
+    let dur = if on { ms } else { ms * 1.25 }
+    hov.go_by(v, if on { 1.0 } else { 0.0 }, motion::tween(dur, ease=.Out))
+  })
+  hov
+}
+
+fn state_eased(v : view::View, active : () -> Bool, spec : motion::Spec) -> motion::Eased {
+  let e = motion::Eased::new(if signals::untracked(active) { 1.0 } else { 0.0 })
+  v.reacts(active, at_start=false, fn(on) {
+    e.go_by(v, if on { 1.0 } else { 0.0 }, spec)
+  })
+  e
+}
+
+fn attach_pill_feel(
+  v : view::View,
+  size : (Double, Double),
+  bg_idle : Int64,
+  bg_hover : Int64,
+  bd_idle : Int64,
+  bd_hover : Int64,
+  border_w : Double,
+) -> Unit {
+  let _ = motion::press_feel(v, hovers=false, size=size)
+  let hov = hover_eased(v, 110.0)
+  let _ = v.ground(view::Live::By(fn() { mix_rgba(bg_idle, bg_hover, hov.shown(v)) }))
+  if border_w > 0.0 {
+    let _ = v.edge(view::Live::By(fn() { (border_w, mix_rgba(bd_idle, bd_hover, hov.shown(v))) }))
+  }
+}
+
 fn mount_icon_btn(
   parent : view::View,
   paths : Array[String],
   active : () -> Bool,
   press : () -> Unit,
 ) -> Unit {
-  <ui::Box
-    in={parent}
-    width={40.0}
-    height={40.0}
-    radius={20.0}
-    center
-    on_press=>{ press() }
-    ref_view={fn(v : view::View) -> Unit {
-      let _ = motion::press_feel(v, size=(40.0, 40.0))
-      let _ = v
-        .ground(view::Live::By(fn() {
-          if active() {
-            c_on_white
-          } else if v.pointed_in() {
-            c_fill_22
-          } else {
-            c_fill_12
-          }
-        }))
-        .edge(view::Live::By(fn() {
-          if active() {
-            (0.0, 0x00000000L)
-          } else {
-            (1.0, c_border_soft)
-          }
-        }))
+  let _ = lg::liquid_icon_button_node(
+    parent,
+    fn() { "Action" },
+    fn(iv : view::View, ink : () -> Int64) -> Unit {
       let _ = kit::svg_icon_paths(
-        v,
+        iv,
         paths,
         size=19.0,
         stroke_width=1.75,
-        color=view::Live::By(fn() { if active() { c_on_white_ink } else { c_ink } }),
+        color=view::Live::By(ink),
       )
-    }}
-  />
+    },
+    press,
+    side=40.0,
+    active=active,
+  )
 }
 
 fn mount_segmented_dyn(
@@ -379,60 +412,19 @@ fn mount_segmented_dyn(
   h : Double,
   font_size : Double,
 ) -> Unit {
-  let n = labels_zh.length()
-  if n == 0 {
+  if labels_zh.length() == 0 {
     return
   }
-  let inner_w = total_w - 6.0
-  let seg_w = inner_w / n.to_double()
-  <ui::Row
-    in={parent}
-    width={total_w}
-    height={h}
-    radius={h / 2.0}
-    pad={3.0}
-    bg={c_fill_08}
-    border_color={c_border_soft}
-    border_width={1.0}
-    align={.Middle}
-    rigid
-    ref_view={fn(row : view::View) -> Unit {
-      let mut i = 0
-      while i < n {
-        let idx = i
-        let lbl_zh = labels_zh[idx]
-        let lbl_en = if idx < labels_en.length() { labels_en[idx] } else { lbl_zh }
-        <ui::Box
-          in={row}
-          width={seg_w}
-          height={h - 6.0}
-          radius={(h - 6.0) / 2.0}
-          center
-          on_press=>{ on_select(idx) }
-          ref_view={fn(btn : view::View) -> Unit {
-            let _ = btn.ground(view::Live::By(fn() {
-              if selected() == idx {
-                c_fill_22
-              } else if btn.pointed_in() {
-                c_fill_08
-              } else {
-                0x00000000L
-              }
-            }))
-          }}
-        >
-          <ui::Text
-            size={font_size}
-            weight={600}
-            color_by=>{ if selected() == idx { c_ink } else { c_ink_70 } }
-            text_by=>{ if is_en.get() { lbl_en } else { lbl_zh } }
-            lines={1}
-          />
-        </ui::Box>
-        i = i + 1
-      }
-    }}
-  />
+  let _ = lg::liquid_segmented_node(
+    parent,
+    fn() { if is_en.get() { labels_en } else { labels_zh } },
+    selected,
+    on_select,
+    width=total_w,
+    height=h,
+    glass_track=true,
+    text_size=fn() { font_size },
+  )
 }
 
 fn mount_segmented(
@@ -444,59 +436,19 @@ fn mount_segmented(
   h : Double,
   font_size : Double,
 ) -> Unit {
-  let n = labels.length()
-  if n == 0 {
+  if labels.length() == 0 {
     return
   }
-  let inner_w = total_w - 6.0
-  let seg_w = inner_w / n.to_double()
-  <ui::Row
-    in={parent}
-    width={total_w}
-    height={h}
-    radius={h / 2.0}
-    pad={3.0}
-    bg={c_fill_08}
-    border_color={c_border_soft}
-    border_width={1.0}
-    align={.Middle}
-    rigid
-    ref_view={fn(row : view::View) -> Unit {
-      let mut i = 0
-      while i < n {
-        let idx = i
-        let lbl = labels[idx]
-        <ui::Box
-          in={row}
-          width={seg_w}
-          height={h - 6.0}
-          radius={(h - 6.0) / 2.0}
-          center
-          on_press=>{ on_select(idx) }
-          ref_view={fn(btn : view::View) -> Unit {
-            let _ = btn.ground(view::Live::By(fn() {
-              if selected() == idx {
-                c_fill_22
-              } else if btn.pointed_in() {
-                c_fill_08
-              } else {
-                0x00000000L
-              }
-            }))
-          }}
-        >
-          <ui::Text
-            size={font_size}
-            weight={600}
-            color_by=>{ if selected() == idx { c_ink } else { c_ink_70 } }
-            text={lbl}
-            lines={1}
-          />
-        </ui::Box>
-        i = i + 1
-      }
-    }}
-  />
+  let _ = lg::liquid_segmented_node(
+    parent,
+    fn() { labels },
+    selected,
+    on_select,
+    width=total_w,
+    height=h,
+    glass_track=true,
+    text_size=fn() { font_size },
+  )
 }
 
 fn mount_toggle(
@@ -504,36 +456,18 @@ fn mount_toggle(
   sig : signals::Signal[Bool],
   on_change : (Bool) -> Unit,
 ) -> Unit {
-  <ui::Box
-    in={parent}
-    width={42.0}
-    height={24.0}
-    radius={12.0}
-    on_press=>{
-      let next = !sig.untracked()
+  let _ = lg::liquid_toggle_node(
+    parent,
+    fn() { sig.get() },
+    fn(next : Bool) -> Unit {
       sig.set(next)
       on_change(next)
-    }
-    ref_view={fn(trk : view::View) -> Unit {
-      let slide = motion::Eased::new(if sig.untracked() { 1.0 } else { 0.0 })
-      trk.reacts(fn() { sig.get() }, at_start=false, fn(on) {
-        slide.go(trk, if on { 1.0 } else { 0.0 }, 170.0)
-      })
-      let _ = trk.ground(view::Live::By(fn() {
-        if sig.get() { 0xFFFFFFE6L } else { 0xFFFFFF26L }
-      }))
-      let _ = trk.box(fn(knob : view::View) -> Unit {
-        let _ = knob
-          .over(view::Live::Is(true))
-          .points(view::Live::Is(false))
-          .width(view::Live::Is(Some(20.0)))
-          .height(view::Live::Is(Some(20.0)))
-          .radius(view::Live::Is(10.0))
-          .offset(view::Live::By(fn() { (2.0 + 18.0 * slide.shown(knob), 2.0) }))
-          .ground(view::Live::By(fn() { if sig.get() { c_on_white_ink } else { c_on_white } }))
-      })
-    }}
-  />
+    },
+    fn() { "Toggle" },
+    width=52.0,
+    height=26.0,
+    finger_only_lens=false,
+  )
 }
 
 fn mount_slider(
@@ -544,242 +478,67 @@ fn mount_slider(
   hi : Double,
   step : Double,
 ) -> Unit {
-  let dragging = signals::signal(false)
-  let drag_val = signals::signal(signals::untracked(value))
-  let start_wx = ui::ref_new(0.0)
-  let start_v = ui::ref_new(0.0)
-  let span = hi - lo
-
-  let snap_v = fn(raw : Double) -> Double {
-    let clamped = clamp_d(raw, lo, hi)
-    if step > 0.0 {
-      let steps = ((clamped - lo) / step).round()
-      clamp_d(lo + steps * step, lo, hi)
-    } else {
-      clamped
-    }
-  }
-
-  let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
-    let _ = inner
-      .width_share(view::Live::Is(1.0))
-      .height(view::Live::Is(Some(32.0)))
-      .on_drag(fn(d : view::Drag) -> Unit {
-        if d.w <= 1.0 || span <= 0.0 {
-          return
-        }
-        match d.kind {
-          Down => {
-            let v = snap_v(lo + span * clamp_d(d.x / d.w, 0.0, 1.0))
-            dragging.set(true)
-            drag_val.set(v)
-            start_wx.v = d.wx
-            start_v.v = v
-            on_change(v)
-          }
-          Moved => {
-            if dragging.untracked() {
-              let v = snap_v(start_v.v + span * ((d.wx - start_wx.v) / d.w))
-              if v != drag_val.untracked() {
-                drag_val.set(v)
-                on_change(v)
-              }
-            }
-          }
-          Up => { dragging.set(false) }
-          Off => { dragging.set(false) }
-        }
-      })
-
-    let frac_fn = fn() -> Double {
-      let cur = if dragging.get() { drag_val.get() } else { value() }
-      if span > 0.0 { clamp_d((cur - lo) / span, 0.0, 1.0) } else { 0.0 }
-    }
-
-    let _ = inner.box(fn(trk : view::View) -> Unit {
-      let _ = trk
-        .over(view::Live::Is(true))
-        .points(view::Live::Is(false))
-        .offset(view::Live::By(fn() {
-          let th = if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }
-          (0.0, (32.0 - th) * 0.5)
-        }))
-        .width(view::Live::By(fn() { Some(room.width()) }))
-        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }) }))
-        .radius(view::Live::Is(3.0))
-        .ground(view::Live::Is(c_track))
-        .clips(view::Live::Is(true))
-      let _ = trk.box(fn(fill : view::View) -> Unit {
-        let _ = fill
-          .width(view::Live::By(fn() { Some(room.width() * frac_fn()) }))
-          .height(view::Live::Is(Some(6.0)))
-          .radius(view::Live::Is(3.0))
-          .ground(view::Live::Is(c_track_fill))
-      })
-    })
-
-    let _ = inner.box(fn(knob : view::View) -> Unit {
-      let _ = knob
-        .over(view::Live::Is(true))
-        .points(view::Live::Is(false))
-        .width(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
-        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
-        .radius(view::Live::Is(8.0))
-        .offset(view::Live::By(fn() {
-          let sz = if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }
-          let w = room.width()
-          let cx = clamp_d(w * frac_fn(), sz * 0.5, if w > sz { w - sz * 0.5 } else { sz * 0.5 })
-          (cx - sz * 0.5, (32.0 - sz) * 0.5)
-        }))
-        .ground(view::Live::Is(c_ink))
-    })
-  })
+  let v = lg::liquid_slider_node(
+    parent,
+    value,
+    on_change,
+    fn() { "Slider" },
+    least=lo,
+    most=hi,
+    step=step,
+    track_h=5.0,
+    track_held_grow=2.0,
+    thumb_w_px=30.0,
+    thumb_h_px=19.0,
+    track_color=fn() { c_track },
+    fill_color=fn() { c_track_fill },
+  )
+  let _ = v.width_share(view::Live::Is(1.0))
 }
 
 fn mount_vr_seekbar(
   parent : view::View,
   st : PrismState,
 ) -> Unit {
-  let dragging = signals::signal(false)
-  let drag_frac = signals::signal(0.0)
-  let hover_frac = signals::signal(-1.0)
-  let start_wx = ui::ref_new(0.0)
-  let start_frac = ui::ref_new(0.0)
-
-  let _ = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
-    let _ = inner
-      .width_share(view::Live::Is(1.0))
-      .height(view::Live::Is(Some(32.0)))
-      .on_pointer_moved(fn() -> Unit {
-        let w = room.width()
-        let px = pointer_x()
-        if w > 1.0 && px >= 0.0 {
-          let f = clamp_d((px - 204.0) / w, 0.0, 1.0)
-          hover_frac.set(f)
-        }
-      })
-      .on_drag(fn(d : view::Drag) -> Unit {
-        if d.w <= 1.0 {
-          return
-        }
-        match d.kind {
-          Down => {
-            let f = clamp_d(d.x / d.w, 0.0, 1.0)
-            dragging.set(true)
-            drag_frac.set(f)
-            hover_frac.set(f)
-            start_wx.v = d.wx
-            start_frac.v = f
-          }
-          Moved => {
-            if dragging.untracked() {
-              let f = clamp_d(start_frac.v + (d.wx - start_wx.v) / d.w, 0.0, 1.0)
-              drag_frac.set(f)
-              hover_frac.set(f)
-            }
-          }
-          Up => {
-            if dragging.untracked() {
-              let f = drag_frac.untracked()
-              dragging.set(false)
-              let dur = st.dur_sec.untracked()
-              if dur > 0.1 {
-                cmd_seek_abs(dur * f)
-              }
-            }
-          }
-          Off => {
-            dragging.set(false)
-          }
-        }
-      })
-
-    let active_frac = fn() -> Double {
-      if dragging.get() {
-        drag_frac.get()
-      } else {
-        let d = st.dur_sec.get()
-        if d > 0.1 { clamp_d(st.pos_sec.get() / d, 0.0, 1.0) } else { 0.0 }
-      }
+  let scrubbing = signals::signal(false)
+  let scrub_frac = signals::signal(0.0)
+  let val_f = fn() -> Double {
+    if scrubbing.get() {
+      scrub_frac.get()
+    } else {
+      let d = st.dur_sec.get()
+      if d > 0.1 { clamp_d(st.pos_sec.get() / d, 0.0, 1.0) } else { 0.0 }
     }
-
-    let _ = inner.box(fn(trk : view::View) -> Unit {
-      let _ = trk
-        .over(view::Live::Is(true))
-        .points(view::Live::Is(false))
-        .offset(view::Live::By(fn() {
-          let th = if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }
-          (0.0, (32.0 - th) * 0.5)
-        }))
-        .width(view::Live::By(fn() { Some(room.width()) }))
-        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 6.0 } else { 4.0 }) }))
-        .radius(view::Live::Is(3.0))
-        .ground(view::Live::Is(c_track))
-        .clips(view::Live::Is(true))
-      let _ = trk.box(fn(fill : view::View) -> Unit {
-        let _ = fill
-          .width(view::Live::By(fn() { Some(room.width() * active_frac()) }))
-          .height(view::Live::Is(Some(6.0)))
-          .radius(view::Live::Is(3.0))
-          .ground(view::Live::Is(c_track_fill))
-      })
-    })
-
-    let _ = inner.box(fn(knob : view::View) -> Unit {
-      let _ = knob
-        .over(view::Live::Is(true))
-        .points(view::Live::Is(false))
-        .width(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
-        .height(view::Live::By(fn() { Some(if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }) }))
-        .radius(view::Live::Is(8.0))
-        .offset(view::Live::By(fn() {
-          let sz = if inner.pointed_in() || dragging.get() { 16.0 } else { 14.0 }
-          let w = room.width()
-          let cx = clamp_d(w * active_frac(), sz * 0.5, if w > sz { w - sz * 0.5 } else { sz * 0.5 })
-          (cx - sz * 0.5, (32.0 - sz) * 0.5)
-        }))
-        .ground(view::Live::Is(c_ink))
-    })
-
-    <ui::Show
-      in={inner}
-      when={fn() { (inner.pointed_in() || dragging.get()) && hover_frac.get() >= 0.0 && st.dur_sec.get() > 0.1 }}
-      at_once
-    >
-      <ui::Row
-        over
-        height={24.0}
-        pad_x={8.0}
-        radius={10.0}
-        bg={c_pill_bg}
-        border_color={c_border_hi}
-        border_width={1.0}
-        align={.Middle}
-        rigid
-        ref_view={fn(bub : view::View) -> Unit {
-          let _ = bub
-            .points(view::Live::Is(false))
-            .offset(view::Live::By(fn() {
-              let w = room.width()
-              let f = if dragging.get() { drag_frac.get() } else { hover_frac.get() }
-              let bx = clamp_d(w * f - 28.0, 0.0, if w > 58.0 { w - 58.0 } else { 0.0 })
-              (bx, -24.0)
-            }))
-        }}
-      >
-        <ui::Text
-          size={11.5}
-          weight={600}
-          color={c_ink}
-          text_by=>{
-            let f = if dragging.get() { drag_frac.get() } else { hover_frac.get() }
-            format_time(st.dur_sec.get() * clamp_d(f, 0.0, 1.0))
-          }
-          lines={1}
-        />
-      </ui::Row>
-    </ui::Show>
-  })
+  }
+  let v = lg::liquid_slider_node(
+    parent,
+    val_f,
+    fn(f : Double) -> Unit {
+      scrubbing.set(true)
+      scrub_frac.set(clamp_d(f, 0.0, 1.0))
+    },
+    fn() { "Seek" },
+    least=0.0,
+    most=1.0,
+    committed=fn(f : Double) -> Unit {
+      scrubbing.set(false)
+      let dur = st.dur_sec.untracked()
+      if dur > 0.1 {
+        cmd_seek_abs(dur * clamp_d(f, 0.0, 1.0))
+      }
+    },
+    track_h=5.5,
+    track_held_grow=2.5,
+    thumb_w_px=32.0,
+    thumb_h_px=20.0,
+    track_color=fn() { c_track },
+    fill_color=fn() { c_track_fill },
+    value_bubble=fn(f : Double) -> String {
+      let dur = st.dur_sec.get()
+      format_time(dur * clamp_d(f, 0.0, 1.0))
+    },
+  )
+  let _ = v.width_share(view::Live::Is(1.0))
 }
 
 fn attach_card_motion(card : view::View) -> Unit {
@@ -933,14 +692,7 @@ fn render_folder_chip(
       cmd_list(cur_root.untracked(), item.rel_path)
     }
     ref_view={fn(chip : view::View) -> Unit {
-      let _ = motion::press_feel(chip, sink_px=1.5, sink_most=0.02, hovers=false, size=(chip_w, 44.0))
-      let _ = chip
-        .ground(view::Live::By(fn() {
-          if chip.pointed_in() { c_fill_16 } else { c_fill_08 }
-        }))
-        .edge(view::Live::By(fn() {
-          (1.0, if chip.pointed_in() { c_border_hi } else { c_border_soft })
-        }))
+      attach_pill_feel(chip, (chip_w, 44.0), c_fill_08, c_fill_16, c_border_soft, c_border_hi, 1.0)
     }}
   >
     <ui::Box
@@ -988,52 +740,51 @@ fn render_sidebar_item(
       cmd_list(tid, "")
     }
     ref_view={fn(row : view::View) -> Unit {
+      let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 38.0))
+      let hov = hover_eased(row, 110.0)
+      let sel = state_eased(row, fn() { st.cur_root.get() == tid }, motion::tween(150.0, ease=.Out))
       let _ = row
         .ground(view::Live::By(fn() {
-          if st.cur_root.get() == tid {
-            c_fill_16
-          } else if row.pointed_in() {
-            c_fill_08
-          } else {
-            0x00000000L
-          }
+          let base = mix_rgba(0x00000000L, c_fill_08, hov.shown(row))
+          mix_rgba(base, c_fill_16, sel.shown(row))
         }))
         .edge(view::Live::By(fn() {
-          if st.cur_root.get() == tid { (1.0, c_border_mid) } else { (0.0, 0x00000000L) }
+          (1.0, mix_rgba(0x00000000L, c_border_mid, sel.shown(row)))
         }))
-    }}
-  >
-    <ui::Box
-      width={16.0}
-      height={16.0}
-      center
-      ref_view={fn(iv : view::View) -> Unit {
-        let _ = kit::svg_icon_paths(
-          iv,
-          icon_paths,
-          size=15.5,
-          stroke_width=1.7,
-          color=view::Live::By(fn() { if st.cur_root.get() == tid { c_ink } else { c_ink_55 } }),
-        )
-      }}
-    />
-    <ui::Box grow={1.0} clip>
+      <ui::Box
+        in={row}
+        width={16.0}
+        height={16.0}
+        center
+        ref_view={fn(iv : view::View) -> Unit {
+          let _ = kit::svg_icon_paths(
+            iv,
+            icon_paths,
+            size=15.5,
+            stroke_width=1.7,
+            color=view::Live::By(fn() { mix_rgba(c_ink_55, c_ink, sel.shown(iv)) }),
+          )
+        }}
+      />
+      <ui::Box in={row} grow={1.0} clip>
+        <ui::Text
+          size={13.5}
+          weight={600}
+          color_by=>{ mix_rgba(c_ink_70, c_ink, sel.shown(row)) }
+          text={tab.label}
+          lines={1}
+        />
+      </ui::Box>
       <ui::Text
-        size={13.5}
-        weight={600}
-        color_by=>{ if st.cur_root.get() == tid { c_ink } else { c_ink_70 } }
-        text={tab.label}
+        in={row}
+        size={12.0}
+        weight={500}
+        color_by=>{ mix_rgba(c_ink_45, c_ink_80, sel.shown(row)) }
+        text={if tab.count > 0 { "\{tab.count}" } else { "" }}
         lines={1}
       />
-    </ui::Box>
-    <ui::Text
-      size={12.0}
-      weight={500}
-      color_by=>{ if st.cur_root.get() == tid { c_ink_80 } else { c_ink_45 } }
-      text={if tab.count > 0 { "\{tab.count}" } else { "" }}
-      lines={1}
-    />
-  </ui::Row>
+    }}
+  />
 }
 
 pub struct PrismState {
@@ -1231,12 +982,11 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
           height={34.0}
           pad_x={16.0}
           radius={17.0}
-          bg={c_on_white}
           align={.Middle}
           rigid
           on_press=>{ cmd_refresh() }
           ref_view={fn(b : view::View) -> Unit {
-            let _ = motion::press_feel(b, size=(140.0, 34.0))
+            attach_pill_feel(b, (140.0, 34.0), c_on_white, c_ink, 0L, 0L, 0.0)
           }}
         >
           <ui::Text size={13.0} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "重新搜索并连接", "Reconnect")} lines={1} />
@@ -1250,10 +1000,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
           rigid
           on_press=>{ cmd_rescan_all() }
           ref_view={fn(b : view::View) -> Unit {
-            let _ = motion::press_feel(b, size=(110.0, 34.0))
-            let _ = b
-              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
-              .edge(view::Live::Is((1.0, c_border_soft)))
+            attach_pill_feel(b, (110.0, 34.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
           }}
         >
           <ui::Text size={13.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "刷新媒体库", "Refresh Library")} lines={1} />
@@ -1267,10 +1014,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
           rigid
           on_press=>{ cmd_scan_dlna() }
           ref_view={fn(b : view::View) -> Unit {
-            let _ = motion::press_feel(b, size=(118.0, 34.0))
-            let _ = b
-              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
-              .edge(view::Live::Is((1.0, c_border_soft)))
+            attach_pill_feel(b, (118.0, 34.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
           }}
         >
           <ui::Text size={13.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描 DLNA", "Scan DLNA")} lines={1} />
@@ -1398,10 +1142,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
             cmd_set_pitch(0.0)
           }
           ref_view={fn(rb : view::View) -> Unit {
-            let _ = motion::press_feel(rb, size=(48.0, 28.0))
-            let _ = rb.ground(view::Live::By(fn() {
-              if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
-            }))
+            attach_pill_feel(rb, (48.0, 28.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
           }}
         >
           <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Reset")} lines={1} />
@@ -1439,10 +1180,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
             cmd_set_distance(2.4)
           }
           ref_view={fn(rb : view::View) -> Unit {
-            let _ = motion::press_feel(rb, size=(48.0, 28.0))
-            let _ = rb.ground(view::Live::By(fn() {
-              if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
-            }))
+            attach_pill_feel(rb, (48.0, 28.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
           }}
         >
           <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
@@ -1463,10 +1201,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
           rigid
           on_press=>{ cmd_recenter() }
           ref_view={fn(b : view::View) -> Unit {
-            let _ = motion::press_feel(b, size=(100.0, 32.0))
-            let _ = b
-              .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
-              .edge(view::Live::Is((1.0, c_border_soft)))
+            attach_pill_feel(b, (100.0, 32.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
           }}
         >
           <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "立即居中", "Recenter")} lines={1} />
@@ -1510,10 +1245,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
         rigid
         on_press=>{ cmd_rescan_local() }
         ref_view={fn(b : view::View) -> Unit {
-          let _ = motion::press_feel(b, size=(116.0, 32.0))
-          let _ = b
-            .ground(view::Live::By(fn() { if b.pointed_in() { c_fill_22 } else { c_fill_12 } }))
-            .edge(view::Live::Is((1.0, c_border_soft)))
+          attach_pill_feel(b, (116.0, 32.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
         }}
       >
         <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描本机视频", "Scan Local")} lines={1} />
@@ -1827,34 +1559,36 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   }
                 }
                 ref_view={fn(row : view::View) -> Unit {
-                  let _ = row.ground(view::Live::By(fn() {
-                    if st.cur_root.get() == "settings" {
-                      c_fill_16
-                    } else if row.pointed_in() {
-                      c_fill_08
-                    } else {
-                      0x00000000L
-                    }
-                  }))
+                  let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 38.0))
+                  let hov = hover_eased(row, 110.0)
+                  let sel = state_eased(row, fn() { st.cur_root.get() == "settings" }, motion::tween(150.0, ease=.Out))
+                  let _ = row
+                    .ground(view::Live::By(fn() {
+                      let base = mix_rgba(0x00000000L, c_fill_08, hov.shown(row))
+                      mix_rgba(base, c_fill_16, sel.shown(row))
+                    }))
+                    .edge(view::Live::By(fn() {
+                      (1.0, mix_rgba(0x00000000L, c_border_mid, sel.shown(row)))
+                    }))
+                  <ui::Box in={row} width={16.0} height={16.0} center ref_view={fn(iv : view::View) -> Unit {
+                    let _ = kit::svg_icon_paths(
+                      iv,
+                      ic_sliders,
+                      size=16.0,
+                      stroke_width=1.7,
+                      color=view::Live::By(fn() { mix_rgba(c_ink_55, c_ink, sel.shown(iv)) }),
+                    )
+                  }} />
+                  <ui::Text
+                    in={row}
+                    size={13.5}
+                    weight={600}
+                    color_by=>{ mix_rgba(c_ink_70, c_ink, sel.shown(row)) }
+                    text_by=>{tr(st.is_en.get(), "设置", "Settings")}
+                    lines={1}
+                  />
                 }}
-              >
-                <ui::Box width={16.0} height={16.0} center ref_view={fn(iv : view::View) -> Unit {
-                  let _ = kit::svg_icon_paths(
-                    iv,
-                    ic_sliders,
-                    size=16.0,
-                    stroke_width=1.7,
-                    color=view::Live::By(fn() { if st.cur_root.get() == "settings" { c_ink } else { c_ink_55 } }),
-                  )
-                }} />
-                <ui::Text
-                  size={13.5}
-                  weight={600}
-                  color_by=>{ if st.cur_root.get() == "settings" { c_ink } else { c_ink_70 } }
-                  text_by=>{tr(st.is_en.get(), "设置", "Settings")}
-                  lines={1}
-                />
-              </ui::Row>
+              />
 
               <ui::Box height={4.0} />
 
@@ -1874,12 +1608,14 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   }
                 }
                 ref_view={fn(conn_btn : view::View) -> Unit {
+                  let _ = motion::press_feel(conn_btn, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 46.0))
+                  let hov = hover_eased(conn_btn, 110.0)
+                  let sel = state_eased(conn_btn, fn() { st.cur_root.get() == "settings" }, motion::tween(150.0, ease=.Out))
                   let _ = conn_btn
-                    .ground(view::Live::By(fn() {
-                      if conn_btn.pointed_in() { c_fill_16 } else { c_fill_06 }
-                    }))
+                    .ground(view::Live::By(fn() { mix_rgba(c_fill_06, c_fill_16, hov.shown(conn_btn)) }))
                     .edge(view::Live::By(fn() {
-                      (1.0, if st.cur_root.get() == "settings" { c_border_hi } else { c_border_soft })
+                      let bd = mix_rgba(c_border_soft, c_border_mid, hov.shown(conn_btn))
+                      (1.0, mix_rgba(bd, c_border_hi, sel.shown(conn_btn)))
                     }))
                 }}
               >
@@ -1976,9 +1712,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_list(st.cur_root.untracked(), "")
                       }
                       ref_view={fn(rb : view::View) -> Unit {
-                        let _ = rb.ground(view::Live::By(fn() {
-                          if rb.pointed_in() { c_fill_16 } else { c_fill_08 }
-                        }))
+                        attach_pill_feel(rb, (72.0, 28.0), c_fill_08, c_fill_16, 0L, 0L, 0.0)
                       }}
                     >
                       <ui::Text
@@ -2006,9 +1740,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                               cmd_list(st.cur_root.untracked(), seg_prefix)
                             }
                             ref_view={fn(sb : view::View) -> Unit {
-                              let _ = sb.ground(view::Live::By(fn() {
-                                if sb.pointed_in() { c_fill_16 } else { 0x00000000L }
-                              }))
+                              attach_pill_feel(sb, (72.0, 28.0), 0x00000000L, c_fill_16, 0L, 0L, 0.0)
                             }}
                           >
                             <ui::Text size={14.0} weight={600} color={c_ink} text={seg_name} lines={1} />
@@ -2232,7 +1964,15 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Row>
 
               <ui::Show when={fn() { st.popover_tab.get() == 0 }} at_once>
-                <ui::Col gap={11.0}>
+                <ui::Col gap={11.0} ref_view={fn(tc : view::View) -> Unit {
+                  let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
+                  let _ = tc
+                    .alpha(view::Live::By(fn() { 0.35 + 0.65 * p() }))
+                    .moved_by(
+                      fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { ((1.0 - p()) * -8.0, 0.0) },
+                      fn(_w : Double, _h : Double) -> Double { 0.0 },
+                    )
+                }}>
                   <ui::Row align={.Middle} rigid>
                     <ui::Box width={72.0}>
                       <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "投影", "Proj")} />
@@ -2315,10 +2055,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_pitch(0.0)
                       }
                       ref_view={fn(rb : view::View) -> Unit {
-                        let _ = motion::press_feel(rb, size=(44.0, 26.0))
-                        let _ = rb.ground(view::Live::By(fn() {
-                          if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
-                        }))
+                        attach_pill_feel(rb, (44.0, 26.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                       }}
                     >
                       <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Zero")} lines={1} />
@@ -2356,10 +2093,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_distance(2.4)
                       }
                       ref_view={fn(rb : view::View) -> Unit {
-                        let _ = motion::press_feel(rb, size=(44.0, 26.0))
-                        let _ = rb.ground(view::Live::By(fn() {
-                          if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
-                        }))
+                        attach_pill_feel(rb, (44.0, 26.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                       }}
                     >
                       <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
@@ -2392,7 +2126,15 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Show>
 
               <ui::Show when={fn() { st.popover_tab.get() == 1 }} at_once>
-                <ui::Col gap={7.0}>
+                <ui::Col gap={7.0} ref_view={fn(tc : view::View) -> Unit {
+                  let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
+                  let _ = tc
+                    .alpha(view::Live::By(fn() { 0.35 + 0.65 * p() }))
+                    .moved_by(
+                      fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { ((1.0 - p()) * 8.0, 0.0) },
+                      fn(_w : Double, _h : Double) -> Double { 0.0 },
+                    )
+                }}>
                   <ui::Col gap={6.0}>
                     <ui::Row align={.Middle} rigid>
                       <ui::Text size={12.5} weight={500} color={c_ink_55} text_by=>{tr(st.is_en.get(), "字幕轨道", "Tracks")} lines={1} />
@@ -2403,12 +2145,11 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                             height={26.0}
                             pad_x={11.0}
                             radius={13.0}
-                            bg={c_on_white}
                             align={.Middle}
                             rigid
                             on_press=>{ cmd_generate_ai_subs() }
                             ref_view={fn(gb : view::View) -> Unit {
-                              let _ = motion::press_feel(gb, size=(84.0, 26.0))
+                              attach_pill_feel(gb, (84.0, 26.0), c_on_white, c_ink, 0L, 0L, 0.0)
                             }}
                           >
                             <ui::Text size={11.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "AI 生成", "AI Gen")} lines={1} />
@@ -2440,25 +2181,27 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                             cmd_select_sub_track(trk.idx)
                           }
                           ref_view={fn(pill : view::View) -> Unit {
+                            let _ = motion::press_feel(pill, hovers=false, sink_px=1.2, sink_most=0.025, size=(110.0, 28.0))
+                            let hov = hover_eased(pill, 110.0)
+                            let sel = state_eased(pill, fn() { st.sub_track_idx.get() == trk.idx }, motion::tween(150.0, ease=.Out))
                             let _ = pill
                               .ground(view::Live::By(fn() {
-                                if st.sub_track_idx.get() == trk.idx { c_on_white }
-                                else if pill.pointed_in() { c_fill_22 }
-                                else { c_fill_12 }
+                                let base = mix_rgba(c_fill_12, c_fill_22, hov.shown(pill))
+                                mix_rgba(base, c_on_white, sel.shown(pill))
                               }))
                               .edge(view::Live::By(fn() {
-                                (1.0, if st.sub_track_idx.get() == trk.idx { 0x00000000L } else { c_border_soft })
+                                (1.0, mix_rgba(c_border_soft, 0x00000000L, sel.shown(pill)))
                               }))
+                            <ui::Text
+                              in={pill}
+                              size={12.0}
+                              weight={600}
+                              color_by=>{ mix_rgba(c_ink_80, c_on_white_ink, sel.shown(pill)) }
+                              text={trk.label}
+                              lines={1}
+                            />
                           }}
-                        >
-                          <ui::Text
-                            size={12.0}
-                            weight={600}
-                            color_by=>{ if st.sub_track_idx.get() == trk.idx { c_on_white_ink } else { c_ink_80 } }
-                            text={trk.label}
-                            lines={1}
-                          />
-                        </ui::Row>
+                        />
                       }, at_once=true)
                     }} />
                   </ui::Col>
@@ -2499,9 +2242,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                             center
                             on_press=>{ cmd_cancel_ai_subs() }
                             ref_view={fn(cb : view::View) -> Unit {
-                              let _ = cb.ground(view::Live::By(fn() {
-                                if cb.pointed_in() { c_fill_22 } else { c_fill_12 }
-                              }))
+                              attach_pill_feel(cb, (52.0, 26.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                             }}
                           >
                             <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "取消", "Cancel")} lines={1} />
@@ -2586,9 +2327,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_sub_dist(2.2)
                       }
                       ref_view={fn(db : view::View) -> Unit {
-                        let _ = db.ground(view::Live::By(fn() {
-                          if db.pointed_in() { c_fill_22 } else { c_fill_12 }
-                        }))
+                        attach_pill_feel(db, (44.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                       }}
                     >
                       <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
@@ -2651,9 +2390,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_sub_offset(0.0)
                       }
                       ref_view={fn(ob : view::View) -> Unit {
-                        let _ = ob.ground(view::Live::By(fn() {
-                          if ob.pointed_in() { c_fill_22 } else { c_fill_12 }
-                        }))
+                        attach_pill_feel(ob, (44.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                       }}
                     >
                       <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "归零", "Zero")} lines={1} />
@@ -2712,10 +2449,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   center
                   on_press=>{ cmd_toggle_play() }
                   ref_view={fn(pb : view::View) -> Unit {
-                    let _ = motion::press_feel(pb, size=(44.0, 44.0))
-                    let _ = pb.ground(view::Live::By(fn() {
-                      if pb.pointed_in() { c_ink } else { c_on_white }
-                    }))
+                    attach_pill_feel(pb, (44.0, 44.0), c_on_white, c_ink, 0L, 0L, 0.0)
                   }}
                 >
                   <ui::Box shown_by=>{st.playing.get()} ref_view={fn(pi : view::View) -> Unit {
