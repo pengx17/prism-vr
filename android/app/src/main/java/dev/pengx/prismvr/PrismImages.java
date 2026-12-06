@@ -1,7 +1,10 @@
 package dev.pengx.prismvr;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
 import android.opengl.GLES30;
 import android.opengl.GLUtils;
 import android.util.Log;
@@ -20,6 +23,11 @@ final class PrismImages {
     private static final String TAG = "PrismImages";
     private static final int MAX_UPLOADS_PER_FRAME = 8;
     private static final int MAX_IMAGE_SLOTS = 2048;
+    private static volatile Context appContext;
+
+    static void setContext(Context ctx) {
+        appContext = ctx != null ? ctx.getApplicationContext() : null;
+    }
 
     private static final AtomicInteger nextId = new AtomicInteger(1);
     private static final AtomicInteger nextGen = new AtomicInteger(1);
@@ -172,6 +180,9 @@ final class PrismImages {
 
     private static Bitmap fetchBitmap(String src, int maxPx) {
         try {
+            if (src.startsWith("local_scrub://")) {
+                return fetchLocalScrubFrame(src.substring("local_scrub://".length()), maxPx);
+            }
             byte[] data;
             if (src.startsWith("http://") || src.startsWith("https://")) {
                 HttpURLConnection conn = (HttpURLConnection) new URL(src).openConnection();
@@ -211,6 +222,41 @@ final class PrismImages {
         } catch (Throwable t) {
             Log.w(TAG, "fetchBitmap failed: " + src + " -> " + t.getMessage());
             return null;
+        }
+    }
+
+    private static Bitmap fetchLocalScrubFrame(String payload, int maxPx) {
+        int sep = payload.lastIndexOf("|t=");
+        if (sep <= 0 || appContext == null) return null;
+        String uriStr = payload.substring(0, sep);
+        double sec = 0.0;
+        try {
+            sec = Double.parseDouble(payload.substring(sep + 3));
+        } catch (NumberFormatException ignored) {
+        }
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(appContext, Uri.parse(uriStr));
+            long us = Math.max(0L, Math.round(sec * 1_000_000.0));
+            Bitmap raw = mmr.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (raw == null) return null;
+            int w = raw.getWidth();
+            int h = raw.getHeight();
+            int targetW = maxPx > 0 ? Math.min(w, maxPx) : Math.min(w, 320);
+            if (w > targetW && h > 0) {
+                int targetH = Math.max(2, (int) Math.round((double) h * targetW / w));
+                Bitmap scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true);
+                if (scaled != raw) raw.recycle();
+                return scaled;
+            }
+            return raw;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
         }
     }
 

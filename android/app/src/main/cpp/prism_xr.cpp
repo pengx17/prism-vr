@@ -22,6 +22,7 @@
 #include "prism_controller.h"
 #include "prism_invar_host.h"
 #include "prism_subtitle_math.h"
+#include "prism_vision_math.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "PrismXR", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "PrismXR", __VA_ARGS__)
@@ -36,6 +37,8 @@ static constexpr int kRayPxW = 32;
 static constexpr int kRayPxH = 64;
 static constexpr int kSubPxW = 1536;
 static constexpr int kSubPxH = 320;
+static constexpr int kVignettePx = 256;
+static constexpr int kGlowPx = 256;
 static constexpr float kPi = 3.14159265358979323846f;
 static constexpr int32_t kPtrDown = 0;
 static constexpr int32_t kPtrMove = 1;
@@ -172,6 +175,12 @@ struct SharedData {
     int subStyle = 0;
     int subFollow = 1;
 
+    int envMode = 0;
+    float immersion = 0.78f;
+    bool cinemaCurved = true;
+    int seatPreset = 2;
+    bool softEdge = false;
+
     bool pendingPopoverChange = false;
     bool pendingPopoverVal = false;
     bool pendingHideHud = false;
@@ -285,6 +294,29 @@ static void renderRayTexture(GLuint fbo) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kRayPxW, kRayPxH, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void uploadGeneratedRgba(GLuint fbo, int w, int h, const std::vector<uint8_t>& rgba) {
+    GLint tex = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &tex);
+    if (tex > 0) {
+        glBindTexture(GL_TEXTURE_2D, (GLuint)tex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void renderVignetteTexture(GLuint fbo) {
+    std::vector<uint8_t> rgba((size_t)kVignettePx * kVignettePx * 4, 0);
+    prism::fillSoftEdgeVignetteRgba(rgba.data(), kVignettePx, kVignettePx);
+    uploadGeneratedRgba(fbo, kVignettePx, kVignettePx, rgba);
+}
+
+static void renderGlowTexture(GLuint fbo) {
+    std::vector<uint8_t> rgba((size_t)kGlowPx * kGlowPx * 4, 0);
+    prism::fillCinemaGlowRgba(rgba.data(), kGlowPx, kGlowPx);
+    uploadGeneratedRgba(fbo, kGlowPx, kGlowPx, rgba);
 }
 
 static bool intersectRayQuad(
@@ -417,6 +449,12 @@ static void xrThreadMain() {
     if (hasImgLayoutExt) exts.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
     bool hasCylinderExt = hasExt(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
     if (hasCylinderExt) exts.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+    bool hasPassthroughExt = hasExt(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+    if (hasPassthroughExt) exts.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+    bool hasHandTrackingExt = hasExt(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    if (hasHandTrackingExt) exts.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    bool hasHandAimExt = hasHandTrackingExt && hasExt(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    if (hasHandAimExt) exts.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
 
     auto androidCI = xrMake<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);
     androidCI.applicationVM = g_vm;
@@ -449,9 +487,27 @@ static void xrThreadMain() {
         return;
     }
 
+    auto sysPtProps = xrMake<XrSystemPassthroughProperties2FB>(XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES2_FB);
+    auto sysHandProps = xrMake<XrSystemHandTrackingPropertiesEXT>(XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT);
     auto sysProps = xrMake<XrSystemProperties>(XR_TYPE_SYSTEM_PROPERTIES);
+    void* propsNext = nullptr;
+    if (hasHandTrackingExt) {
+        sysHandProps.next = propsNext;
+        propsNext = &sysHandProps;
+    }
+    if (hasPassthroughExt) {
+        sysPtProps.next = propsNext;
+        propsNext = &sysPtProps;
+    }
+    sysProps.next = propsNext;
+    bool supportsPassthrough = false;
+    bool supportsHandTracking = false;
     if (XR_SUCCEEDED(xrGetSystemProperties(instance, systemId, &sysProps))) {
-        LOGI("OpenXR system=%s maxLayerCount=%u", sysProps.systemName, sysProps.graphicsProperties.maxLayerCount);
+        supportsPassthrough = hasPassthroughExt && ((sysPtProps.capabilities & XR_PASSTHROUGH_CAPABILITY_BIT_FB) != 0);
+        supportsHandTracking = hasHandTrackingExt && (sysHandProps.supportsHandTracking == XR_TRUE);
+        LOGI("OpenXR system=%s maxLayerCount=%u pt=%d hand=%d handAim=%d",
+             sysProps.systemName, sysProps.graphicsProperties.maxLayerCount,
+             supportsPassthrough ? 1 : 0, supportsHandTracking ? 1 : 0, hasHandAimExt ? 1 : 0);
     }
 
     PFN_xrGetOpenGLESGraphicsRequirementsKHR pfnGetGLReqs = nullptr;
@@ -600,6 +656,91 @@ static void xrThreadMain() {
     std::vector<GLuint> subFbos;
     createGlSwapchain(kSubPxW, kSubPxH, subSwapchain, subFbos);
     bool subHasVisibleFrame = false;
+
+    XrSwapchain vignetteSwapchain = XR_NULL_HANDLE;
+    std::vector<GLuint> vignetteFbos;
+    if (createGlSwapchain(kVignettePx, kVignettePx, vignetteSwapchain, vignetteFbos)) {
+        uint32_t idx = 0;
+        auto acq = xrMake<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
+        if (XR_SUCCEEDED(xrAcquireSwapchainImage(vignetteSwapchain, &acq, &idx))) {
+            auto wi = xrMake<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
+            wi.timeout = XR_INFINITE_DURATION;
+            xrWaitSwapchainImage(vignetteSwapchain, &wi);
+            renderVignetteTexture(vignetteFbos[idx]);
+            auto rel = xrMake<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
+            xrReleaseSwapchainImage(vignetteSwapchain, &rel);
+        }
+    }
+
+    XrSwapchain glowSwapchain = XR_NULL_HANDLE;
+    std::vector<GLuint> glowFbos;
+    if (createGlSwapchain(kGlowPx, kGlowPx, glowSwapchain, glowFbos)) {
+        uint32_t idx = 0;
+        auto acq = xrMake<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
+        if (XR_SUCCEEDED(xrAcquireSwapchainImage(glowSwapchain, &acq, &idx))) {
+            auto wi = xrMake<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
+            wi.timeout = XR_INFINITE_DURATION;
+            xrWaitSwapchainImage(glowSwapchain, &wi);
+            renderGlowTexture(glowFbos[idx]);
+            auto rel = xrMake<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
+            xrReleaseSwapchainImage(glowSwapchain, &rel);
+        }
+    }
+
+    PFN_xrCreatePassthroughFB pfnCreatePt = nullptr;
+    PFN_xrDestroyPassthroughFB pfnDestroyPt = nullptr;
+    PFN_xrCreatePassthroughLayerFB pfnCreatePtLayer = nullptr;
+    PFN_xrDestroyPassthroughLayerFB pfnDestroyPtLayer = nullptr;
+    PFN_xrPassthroughLayerSetStyleFB pfnSetPtStyle = nullptr;
+    XrPassthroughFB ptHandle = XR_NULL_HANDLE;
+    XrPassthroughLayerFB ptLayer = XR_NULL_HANDLE;
+    float ptOpacity = 0.0f;
+    float lastAppliedPtOpacity = -1.0f;
+    if (supportsPassthrough) {
+        xrGetInstanceProcAddr(instance, "xrCreatePassthroughFB", (PFN_xrVoidFunction*)&pfnCreatePt);
+        xrGetInstanceProcAddr(instance, "xrDestroyPassthroughFB", (PFN_xrVoidFunction*)&pfnDestroyPt);
+        xrGetInstanceProcAddr(instance, "xrCreatePassthroughLayerFB", (PFN_xrVoidFunction*)&pfnCreatePtLayer);
+        xrGetInstanceProcAddr(instance, "xrDestroyPassthroughLayerFB", (PFN_xrVoidFunction*)&pfnDestroyPtLayer);
+        xrGetInstanceProcAddr(instance, "xrPassthroughLayerSetStyleFB", (PFN_xrVoidFunction*)&pfnSetPtStyle);
+        if (pfnCreatePt && pfnCreatePtLayer) {
+            auto ptCI = xrMake<XrPassthroughCreateInfoFB>(XR_TYPE_PASSTHROUGH_CREATE_INFO_FB);
+            ptCI.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+            if (XR_SUCCEEDED(pfnCreatePt(session, &ptCI, &ptHandle))) {
+                auto ptLCI = xrMake<XrPassthroughLayerCreateInfoFB>(XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB);
+                ptLCI.passthrough = ptHandle;
+                ptLCI.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+                ptLCI.purpose = XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB;
+                if (XR_FAILED(pfnCreatePtLayer(session, &ptLCI, &ptLayer))) {
+                    ptLayer = XR_NULL_HANDLE;
+                }
+            }
+        }
+        LOGI("passthrough ready=%d", ptLayer != XR_NULL_HANDLE ? 1 : 0);
+    }
+
+    PFN_xrCreateHandTrackerEXT pfnCreateHandTracker = nullptr;
+    PFN_xrDestroyHandTrackerEXT pfnDestroyHandTracker = nullptr;
+    PFN_xrLocateHandJointsEXT pfnLocateHandJoints = nullptr;
+    XrHandTrackerEXT handTrackers[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    bool prevHandIndexPinch[2] = {false, false};
+    bool prevHandMiddlePinch[2] = {false, false};
+    bool prevAnyBareHand = false;
+    if (supportsHandTracking) {
+        xrGetInstanceProcAddr(instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction*)&pfnCreateHandTracker);
+        xrGetInstanceProcAddr(instance, "xrDestroyHandTrackerEXT", (PFN_xrVoidFunction*)&pfnDestroyHandTracker);
+        xrGetInstanceProcAddr(instance, "xrLocateHandJointsEXT", (PFN_xrVoidFunction*)&pfnLocateHandJoints);
+        if (pfnCreateHandTracker && pfnLocateHandJoints) {
+            for (int h = 0; h < 2; h++) {
+                auto hci = xrMake<XrHandTrackerCreateInfoEXT>(XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT);
+                hci.hand = (h == 0) ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
+                hci.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+                if (XR_FAILED(pfnCreateHandTracker(session, &hci, &handTrackers[h]))) {
+                    handTrackers[h] = XR_NULL_HANDLE;
+                }
+            }
+        }
+        LOGI("hand trackers ready L=%d R=%d", handTrackers[0] != XR_NULL_HANDLE ? 1 : 0, handTrackers[1] != XR_NULL_HANDLE ? 1 : 0);
+    }
 
     prism_invar_init(env, g_activity);
 
@@ -778,6 +919,9 @@ static void xrThreadMain() {
                     (double)snap.subScale, (double)snap.subOffsetSec,
                     (double)snap.subJobProgress, snap.subAiReady ? 1.0 : 0.0,
                     (double)snap.subStyle, (double)snap.subFollow,
+                    (double)snap.envMode, (double)snap.immersion,
+                    snap.cinemaCurved ? 1.0 : 0.0, (double)snap.seatPreset,
+                    snap.softEdge ? 1.0 : 0.0, 0.0,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -933,6 +1077,7 @@ static void xrThreadMain() {
         Vec3 aimOrigPerHand[2] = {{0, 0, 0}, {0, 0, 0}};
         Vec3 aimDirPerHand[2] = {{0, 0, -1}, {0, 0, -1}};
         bool aimPoseValid[2] = {false, false};
+        bool handIsBare[2] = {false, false};
         for (int h = 0; h < 2; h++) {
             auto gi = xrMake<XrActionStateGetInfo>(XR_TYPE_ACTION_STATE_GET_INFO);
             gi.subactionPath = handPaths[h];
@@ -987,14 +1132,55 @@ static void xrThreadMain() {
             hi.stickY = stick.isActive ? stick.currentState.y : 0.0f;
 
             if (poseValid) {
+                prevHandIndexPinch[h] = false;
+                prevHandMiddlePinch[h] = false;
                 Vec3 orig{aimLoc.pose.position.x, aimLoc.pose.position.y, aimLoc.pose.position.z};
                 Vec3 dir = qRotate(aimLoc.pose.orientation, {0, 0, -1});
                 aimOrigPerHand[h] = orig;
                 aimDirPerHand[h] = dir;
                 aimPoseValid[h] = true;
                 hi.hitUi = intersectRayQuad(orig, dir, panelPose, panelW, panelH, hi.uiX, hi.uiY, hitWorldPerHand[h]);
+            } else if (handTrackers[h] != XR_NULL_HANDLE && pfnLocateHandJoints) {
+                XrHandJointLocationEXT jointLocs[XR_HAND_JOINT_COUNT_EXT];
+                auto aimState = xrMake<XrHandTrackingAimStateFB>(XR_TYPE_HAND_TRACKING_AIM_STATE_FB);
+                auto locations = xrMake<XrHandJointLocationsEXT>(XR_TYPE_HAND_JOINT_LOCATIONS_EXT);
+                locations.next = hasHandAimExt ? (void*)&aimState : nullptr;
+                locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
+                locations.jointLocations = jointLocs;
+                auto locInfo = xrMake<XrHandJointsLocateInfoEXT>(XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT);
+                locInfo.baseSpace = localSpace;
+                locInfo.time = frameState.predictedDisplayTime;
+                if (XR_SUCCEEDED(pfnLocateHandJoints(handTrackers[h], &locInfo, &locations)) && locations.isActive) {
+                    bool handAimOk = hasHandAimExt && ((aimState.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) != 0);
+                    if (handAimOk) {
+                        Vec3 orig{aimState.aimPose.position.x, aimState.aimPose.position.y, aimState.aimPose.position.z};
+                        Vec3 dir = qRotate(aimState.aimPose.orientation, {0, 0, -1});
+                        aimOrigPerHand[h] = orig;
+                        aimDirPerHand[h] = dir;
+                        aimPoseValid[h] = true;
+                        handIsBare[h] = true;
+                        hi.active = true;
+                        bool idxFlag = (aimState.status & XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB) != 0;
+                        bool midFlag = (aimState.status & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) != 0;
+                        prevHandIndexPinch[h] = prism::stepPinchState(prevHandIndexPinch[h], aimState.pinchStrengthIndex, idxFlag);
+                        prevHandMiddlePinch[h] = prism::stepPinchState(prevHandMiddlePinch[h], aimState.pinchStrengthMiddle, midFlag);
+                        hi.trigger = prevHandIndexPinch[h];
+                        hi.grip = prevHandMiddlePinch[h];
+                        if (h == 0) {
+                            hi.menuBtn = (aimState.status & XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB) != 0;
+                        }
+                        hi.hitUi = intersectRayQuad(orig, dir, panelPose, panelW, panelH, hi.uiX, hi.uiY, hitWorldPerHand[h]);
+                    } else {
+                        prevHandIndexPinch[h] = false;
+                        prevHandMiddlePinch[h] = false;
+                    }
+                } else {
+                    prevHandIndexPinch[h] = false;
+                    prevHandMiddlePinch[h] = false;
+                }
             }
         }
+        const bool anyBareHandActive = handIsBare[0] || handIsBare[1];
 
         if (snap.simSeq != lastSimSeq) {
             lastSimSeq = snap.simSeq;
@@ -1054,7 +1240,7 @@ static void xrThreadMain() {
                  act.recenter ? 1 : 0, act.hudJustOpened ? 1 : 0, act.grabDragActive ? 1 : 0, currentHz);
         }
 
-        if (act.hapticLight) {
+        if (act.hapticLight && !handIsBare[static_cast<int>(ctrl.activeHand)]) {
             auto vib = xrMake<XrHapticVibration>(XR_TYPE_HAPTIC_VIBRATION);
             vib.duration = 20000000;
             vib.frequency = XR_FREQUENCY_UNSPECIFIED;
@@ -1171,7 +1357,9 @@ static void xrThreadMain() {
                                 (ctrl.popoverOpen != prevPopover) ||
                                 (ctrl.scrubActive != prevScrub) ||
                                 (ctrl.scrubActive && std::fabs(ctrl.scrubTargetSec - prevScrubSec) > 0.25) ||
+                                (anyBareHandActive != prevAnyBareHand) ||
                                 snap.scalarDirty;
+            prevAnyBareHand = anyBareHandActive;
             if (stateChanged) {
                 double vals[PRISM_SCALAR_COUNT] = {
                     snap.serverOnline ? 1.0 : 0.0,
@@ -1206,6 +1394,12 @@ static void xrThreadMain() {
                     snap.subAiReady ? 1.0 : 0.0,
                     (double)snap.subStyle,
                     (double)snap.subFollow,
+                    (double)snap.envMode,
+                    (double)snap.immersion,
+                    snap.cinemaCurved ? 1.0 : 0.0,
+                    (double)snap.seatPreset,
+                    snap.softEdge ? 1.0 : 0.0,
+                    anyBareHandActive ? 1.0 : 0.0,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -1323,7 +1517,7 @@ static void xrThreadMain() {
                     doUpload = true;
                     nextVis = g_subVisible;
                     if (nextVis && g_subRgba.size() == (size_t)kSubPxW * kSubPxH * 4) {
-                        uploadBuf = g_subRgba;
+                        uploadBuf.swap(g_subRgba);
                     }
                     g_subDirty = false;
                 }
@@ -1364,7 +1558,32 @@ static void xrThreadMain() {
             }
         }
 
-        std::vector<const XrCompositionLayerBaseHeader*> layers;
+        const XrCompositionLayerBaseHeader* layers[16];
+        uint32_t layerCount = 0;
+        auto pushLayer = [&](const XrCompositionLayerBaseHeader* h) {
+            if (layerCount < 16) layers[layerCount++] = h;
+        };
+
+        auto ptCompLayer = xrMake<XrCompositionLayerPassthroughFB>(XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB);
+        if (ptLayer != XR_NULL_HANDLE) {
+            float targetPt = prism::computeTargetPassthroughOpacity(
+                snap.envMode, snap.immersion, snap.inPlayer, snap.playing, uiLayerVisible, snap.proj);
+            ptOpacity = prism::stepPassthroughOpacity(ptOpacity, targetPt, (float)dtSec);
+            if (pfnSetPtStyle && std::fabs(ptOpacity - lastAppliedPtOpacity) > 0.004f) {
+                auto style = xrMake<XrPassthroughStyleFB>(XR_TYPE_PASSTHROUGH_STYLE_FB);
+                style.textureOpacityFactor = ptOpacity;
+                style.edgeColor = {0.0f, 0.0f, 0.0f, 0.0f};
+                pfnSetPtStyle(ptLayer, &style);
+                lastAppliedPtOpacity = ptOpacity;
+            }
+            if (frameState.shouldRender && ptOpacity > 0.01f) {
+                ptCompLayer.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                ptCompLayer.space = XR_NULL_HANDLE;
+                ptCompLayer.layerHandle = ptLayer;
+                pushLayer((const XrCompositionLayerBaseHeader*)&ptCompLayer);
+            }
+        }
+
         auto dimScale = xrMake<XrCompositionLayerColorScaleBiasKHR>(XR_TYPE_COMPOSITION_LAYER_COLOR_SCALE_BIAS_KHR);
         dimScale.colorScale = {0.7f, 0.7f, 0.7f, 1.0f};
         dimScale.colorBias = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -1377,17 +1596,44 @@ static void xrThreadMain() {
 
         XrCompositionLayerEquirect2KHR eqLayers[2];
         XrCompositionLayerQuad flatLayers[2];
+        XrCompositionLayerCylinderKHR cylVidLayers[2];
+        auto glowLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
+        auto vignetteQuadLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
+        auto vignetteCylLayer = xrMake<XrCompositionLayerCylinderKHR>(XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR);
         XrQuaternionf lastVidYaw = qFromAxisAngle({0, 1, 0}, baseYaw);
         XrQuaternionf lastVidOrient = qMul(lastVidYaw, qFromAxisAngle({1, 0, 0}, snap.pitchDeg * kPi / 180.0f));
         float lastFlatW = 0.0f;
         float lastFlatH = 0.0f;
         XrPosef lastFlatPose{};
+        bool usedCurvedCinema = false;
+        prism::CurvedCinemaParams lastCurvedParams{};
 
         if (frameState.shouldRender && snap.inPlayer && videoSwapchain != XR_NULL_HANDLE) {
             XrQuaternionf qVidOrient = lastVidOrient;
 
+            if (snap.proj == 0 && glowSwapchain != XR_NULL_HANDLE && ptOpacity < 0.45f) {
+                Vec3 dir = qRotate(qVidOrient, {0, 0, -1});
+                float glowDist = std::clamp(snap.distance + 0.14f, 1.15f, 4.8f);
+                glowLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                glowLayer.space = localSpace;
+                glowLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                glowLayer.subImage.swapchain = glowSwapchain;
+                glowLayer.subImage.imageRect = {{0, 0}, {kGlowPx, kGlowPx}};
+                glowLayer.subImage.imageArrayIndex = 0;
+                glowLayer.pose = {qVidOrient, {
+                    baseAnchor.x + dir.x * glowDist,
+                    baseAnchor.y + dir.y * glowDist,
+                    baseAnchor.z + dir.z * glowDist
+                }};
+                glowLayer.size = {5.4f, 3.6f};
+                pushLayer((const XrCompositionLayerBaseHeader*)&glowLayer);
+            }
+
             const bool suppressStereoForUi = uiLayerVisible || snap.forceMono;
             const int eyes = (snap.stereo == 0 || suppressStereoForUi) ? 1 : 2;
+            const bool wantCurved = (snap.proj == 0 && snap.cinemaCurved && hasCylinderExt);
+            prism::CurvedCinemaParams cp = prism::computeCurvedCinema(snap.distance, snap.videoW, snap.videoH, snap.stereo);
+
             for (int eye = 0; eye < eyes; eye++) {
                 int srcEye = snap.swapEyes ? (1 - eye) : eye;
                 XrRect2Di rect{{0, 0}, {4096, 2048}};
@@ -1421,7 +1667,24 @@ static void xrThreadMain() {
                     eq.centralHorizontalAngle = (snap.proj == 1) ? kPi : (2.0f * kPi);
                     eq.upperVerticalAngle = kPi * 0.5f;
                     eq.lowerVerticalAngle = -kPi * 0.5f;
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&eq);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&eq);
+                } else if (wantCurved) {
+                    auto& cy = cylVidLayers[eye];
+                    cy = xrMake<XrCompositionLayerCylinderKHR>(XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR);
+                    cy.next = videoNext;
+                    cy.layerFlags = 0;
+                    cy.space = localSpace;
+                    cy.eyeVisibility = vis;
+                    cy.subImage.swapchain = videoSwapchain;
+                    cy.subImage.imageRect = rect;
+                    cy.subImage.imageArrayIndex = 0;
+                    cy.pose = {qVidOrient, {baseAnchor.x, baseAnchor.y, baseAnchor.z}};
+                    cy.radius = cp.radius;
+                    cy.centralAngle = cp.centralAngle;
+                    cy.aspectRatio = cp.aspectRatio;
+                    usedCurvedCinema = true;
+                    lastCurvedParams = cp;
+                    pushLayer((const XrCompositionLayerBaseHeader*)&cy);
                 } else {
                     auto& fl = flatLayers[eye];
                     fl = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
@@ -1438,25 +1701,50 @@ static void xrThreadMain() {
                         baseAnchor.y + dir.y * snap.distance,
                         baseAnchor.z + dir.z * snap.distance
                     }};
-                    float ar = (snap.videoW > 0 && snap.videoH > 0)
-                            ? ((float)snap.videoW / (float)snap.videoH)
-                            : (16.0f / 9.0f);
-                    if (snap.stereo == 1 && ar > 2.4f) ar *= 0.5f;
-                    if (snap.stereo == 2 && ar < 1.2f) ar *= 2.0f;
-                    ar = std::clamp(ar, 0.5f, 3.0f);
                     constexpr float kFlatBaseDist = 2.4f;
                     float quadW = kFlatBaseDist * 1.45f;
-                    float quadH = quadW / ar;
+                    float quadH = quadW / cp.aspectRatio;
                     float maxH = kFlatBaseDist * 1.25f;
                     if (quadH > maxH) {
                         quadH = maxH;
-                        quadW = quadH * ar;
+                        quadW = quadH * cp.aspectRatio;
                     }
                     fl.size = {quadW, quadH};
                     lastFlatW = quadW;
                     lastFlatH = quadH;
                     lastFlatPose = fl.pose;
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&fl);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&fl);
+                }
+            }
+
+            if (snap.proj == 0 && snap.softEdge && vignetteSwapchain != XR_NULL_HANDLE) {
+                if (usedCurvedCinema) {
+                    vignetteCylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    vignetteCylLayer.space = localSpace;
+                    vignetteCylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    vignetteCylLayer.subImage.swapchain = vignetteSwapchain;
+                    vignetteCylLayer.subImage.imageRect = {{0, 0}, {kVignettePx, kVignettePx}};
+                    vignetteCylLayer.subImage.imageArrayIndex = 0;
+                    vignetteCylLayer.pose = {qVidOrient, {baseAnchor.x, baseAnchor.y, baseAnchor.z}};
+                    vignetteCylLayer.radius = std::max(0.95f, lastCurvedParams.radius - 0.006f);
+                    vignetteCylLayer.centralAngle = lastCurvedParams.centralAngle + 0.008f;
+                    vignetteCylLayer.aspectRatio = lastCurvedParams.aspectRatio;
+                    pushLayer((const XrCompositionLayerBaseHeader*)&vignetteCylLayer);
+                } else if (lastFlatW > 0.1f && lastFlatH > 0.1f) {
+                    Vec3 normal = qRotate(lastFlatPose.orientation, {0, 0, 1});
+                    vignetteQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    vignetteQuadLayer.space = localSpace;
+                    vignetteQuadLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    vignetteQuadLayer.subImage.swapchain = vignetteSwapchain;
+                    vignetteQuadLayer.subImage.imageRect = {{0, 0}, {kVignettePx, kVignettePx}};
+                    vignetteQuadLayer.subImage.imageArrayIndex = 0;
+                    vignetteQuadLayer.pose = {lastFlatPose.orientation, {
+                        lastFlatPose.position.x + normal.x * 0.004f,
+                        lastFlatPose.position.y + normal.y * 0.004f,
+                        lastFlatPose.position.z + normal.z * 0.004f
+                    }};
+                    vignetteQuadLayer.size = {lastFlatW + 0.008f, lastFlatH + 0.008f};
+                    pushLayer((const XrCompositionLayerBaseHeader*)&vignetteQuadLayer);
                 }
             }
         }
@@ -1492,7 +1780,7 @@ static void xrThreadMain() {
                     subCylLayer.radius = dist;
                     subCylLayer.centralAngle = std::clamp(0.78f * scaleClamped, 0.35f, 1.35f);
                     subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&subCylLayer);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&subCylLayer);
                 } else {
                     subQuadLayer.next = videoNext;
                     subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -1509,8 +1797,23 @@ static void xrThreadMain() {
                     }};
                     float subW = dist * 0.88f * scaleClamped;
                     subQuadLayer.size = {subW, subW * aspect};
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&subQuadLayer);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&subQuadLayer);
                 }
+            } else if (usedCurvedCinema && hasCylinderExt) {
+                float pitchOff = std::clamp(snap.pitchDeg + (snap.subHeightDeg + 4.0f) * 0.55f, -72.0f, 70.0f);
+                XrQuaternionf qSubOrient = qMul(lastVidYaw, qFromAxisAngle({1, 0, 0}, pitchOff * kPi / 180.0f));
+                subCylLayer.next = videoNext;
+                subCylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                subCylLayer.space = localSpace;
+                subCylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                subCylLayer.subImage.swapchain = subSwapchain;
+                subCylLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
+                subCylLayer.subImage.imageArrayIndex = 0;
+                subCylLayer.pose = {qSubOrient, {baseAnchor.x, baseAnchor.y, baseAnchor.z}};
+                subCylLayer.radius = std::max(0.92f, lastCurvedParams.radius - 0.03f);
+                subCylLayer.centralAngle = std::clamp(lastCurvedParams.centralAngle * 0.72f * scaleClamped, 0.32f, 1.30f);
+                subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
+                pushLayer((const XrCompositionLayerBaseHeader*)&subCylLayer);
             } else if (lastFlatW > 0.1f && lastFlatH > 0.1f) {
                 subQuadLayer.next = videoNext;
                 subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -1532,7 +1835,7 @@ static void xrThreadMain() {
                 }};
                 subQuadLayer.size = {subW, subH};
                 if (subQuadLayer.size.width > 0.01f) {
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&subQuadLayer);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&subQuadLayer);
                 }
             }
         }
@@ -1547,7 +1850,7 @@ static void xrThreadMain() {
             uiLayer.subImage.imageArrayIndex = 0;
             uiLayer.pose = panelPose;
             uiLayer.size = {panelW, panelH};
-            layers.push_back((const XrCompositionLayerBaseHeader*)&uiLayer);
+            pushLayer((const XrCompositionLayerBaseHeader*)&uiLayer);
         }
 
         auto rayLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
@@ -1581,7 +1884,7 @@ static void xrThreadMain() {
                     rayLayer.subImage.imageArrayIndex = 0;
                     rayLayer.pose = {quatFromBasis(axisX, axisY, axisZ), {mid.x, mid.y, mid.z}};
                     rayLayer.size = {hitPanel ? 0.0055f : 0.0040f, rayLen};
-                    layers.push_back((const XrCompositionLayerBaseHeader*)&rayLayer);
+                    pushLayer((const XrCompositionLayerBaseHeader*)&rayLayer);
                 }
             }
         }
@@ -1599,14 +1902,14 @@ static void xrThreadMain() {
             dotLayer.subImage.imageArrayIndex = 0;
             dotLayer.pose = {panelPose.orientation, {dotPos.x, dotPos.y, dotPos.z}};
             dotLayer.size = {0.018f, 0.018f};
-            layers.push_back((const XrCompositionLayerBaseHeader*)&dotLayer);
+            pushLayer((const XrCompositionLayerBaseHeader*)&dotLayer);
         }
 
         auto endInfo = xrMake<XrFrameEndInfo>(XR_TYPE_FRAME_END_INFO);
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endInfo.layerCount = (uint32_t)layers.size();
-        endInfo.layers = layers.data();
+        endInfo.layerCount = layerCount;
+        endInfo.layers = layers;
         XrResult endRes = xrEndFrame(session, &endInfo);
         static int lastEndRes = 99999;
         static uint32_t lastLayerCount = 999;
@@ -1627,11 +1930,20 @@ static void xrThreadMain() {
     if (!dotFbos.empty()) glDeleteFramebuffers((GLsizei)dotFbos.size(), dotFbos.data());
     if (!rayFbos.empty()) glDeleteFramebuffers((GLsizei)rayFbos.size(), rayFbos.data());
     if (!subFbos.empty()) glDeleteFramebuffers((GLsizei)subFbos.size(), subFbos.data());
+    if (!vignetteFbos.empty()) glDeleteFramebuffers((GLsizei)vignetteFbos.size(), vignetteFbos.data());
+    if (!glowFbos.empty()) glDeleteFramebuffers((GLsizei)glowFbos.size(), glowFbos.data());
+    if (ptLayer && pfnDestroyPtLayer) pfnDestroyPtLayer(ptLayer);
+    if (ptHandle && pfnDestroyPt) pfnDestroyPt(ptHandle);
+    for (int h = 0; h < 2; h++) {
+        if (handTrackers[h] && pfnDestroyHandTracker) pfnDestroyHandTracker(handTrackers[h]);
+    }
     if (videoSwapchain) xrDestroySwapchain(videoSwapchain);
     if (uiSwapchain) xrDestroySwapchain(uiSwapchain);
     if (dotSwapchain) xrDestroySwapchain(dotSwapchain);
     if (raySwapchain) xrDestroySwapchain(raySwapchain);
     if (subSwapchain) xrDestroySwapchain(subSwapchain);
+    if (vignetteSwapchain) xrDestroySwapchain(vignetteSwapchain);
+    if (glowSwapchain) xrDestroySwapchain(glowSwapchain);
     for (int h = 0; h < 2; h++) if (aimSpaces[h]) xrDestroySpace(aimSpaces[h]);
     if (actionSet) xrDestroyActionSet(actionSet);
     if (localSpace) xrDestroySpace(localSpace);
@@ -1741,10 +2053,11 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativePushUiState(
     jstring stutterPill,
     jstring connInfo,
     jstring subTracksRaw,
-    jstring subJobMsg) {
+    jstring subJobMsg,
+    jstring scrubBaseUrl,
+    jstring updateInfoRaw) {
     auto pushStr = [&](int slot, jstring js) {
         if (!js) {
-            prism_invar_set_snapshot_text(slot, "");
             return;
         }
         const char* utf = env->GetStringUTFChars(js, nullptr);
@@ -1773,7 +2086,20 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativePushUiState(
     pushStr(12, connInfo);
     pushStr(13, subTracksRaw);
     pushStr(14, subJobMsg);
+    pushStr(15, scrubBaseUrl);
+    pushStr(16, updateInfoRaw);
     prism_invar_commit_snapshot();
+}
+
+JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetVisionConfig(
+    JNIEnv*, jobject, jint envMode, jfloat immersion, jboolean cinemaCurved, jint seatPreset, jboolean softEdge) {
+    std::lock_guard<std::mutex> lk(g_sharedMu);
+    g_shared.envMode = std::clamp((int)envMode, 0, 2);
+    g_shared.immersion = std::clamp((float)immersion, 0.0f, 1.0f);
+    g_shared.cinemaCurved = (cinemaCurved == JNI_TRUE);
+    g_shared.seatPreset = std::clamp((int)seatPreset, 0, 3);
+    g_shared.softEdge = (softEdge == JNI_TRUE);
+    g_shared.scalarDirty = true;
 }
 
 JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSubtitleConfig(

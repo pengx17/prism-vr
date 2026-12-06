@@ -44,6 +44,8 @@ target_compile_options(prismvr PRIVATE
 
 target_link_options(prismvr PRIVATE
     -Wl,-Bsymbolic
+    -Wl,--gc-sections
+    -Wl,--strip-all
 )
 
 target_link_libraries(prismvr

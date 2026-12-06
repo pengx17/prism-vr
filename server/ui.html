@@ -368,6 +368,7 @@
     <a class="nav-item" href="#settings" data-page="settings">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9"/><circle cx="15" cy="7.5" r="2"/><circle cx="9" cy="16.5" r="2"/></svg>
       <span class="nav-text" data-i18n="nav_settings">设置</span>
+      <span class="nav-dot" id="dotSettings" hidden></span>
     </a>
     <a class="nav-item" href="#logs" data-page="logs">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6.5h11M9 12h11M9 17.5h7"/><path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" stroke-width="2.4"/></svg>
@@ -674,6 +675,25 @@
       </div>
     </div>
     <div class="sec">
+      <div class="sec-h"><div><h2 data-i18n="secUpdate">软件更新</h2></div></div>
+      <div class="group">
+        <div class="row">
+          <div class="row-main">
+            <div class="row-title" id="updTitle">PrismVR Server</div>
+            <div class="row-sub" id="updSub">自动检测新版本并校验 SHA-256</div>
+          </div>
+          <div class="row-ctrl">
+            <button type="button" class="btn" id="btnUpdCheck" data-act="checkUpdate" data-i18n="updCheck">检查更新</button>
+            <button type="button" class="btn btn-primary" id="btnUpdApply" data-act="applyUpdate" data-i18n="updApply" hidden>更新并重启</button>
+          </div>
+        </div>
+        <div class="row compact" id="rowUpdProg" hidden>
+          <div class="row-main"><div class="bar"><div class="bar-f" id="updBar" style="width:0%"></div></div></div>
+          <span class="mono num t2" id="updPct">0%</span>
+        </div>
+      </div>
+    </div>
+    <div class="sec">
       <div class="sec-h"><div><h2 data-i18n="secAbout">服务信息</h2></div></div>
       <div class="group" id="aboutList"></div>
     </div>
@@ -766,6 +786,10 @@ const I18N = {
     autostart: '开机自动启动', autostartSub: '登录 Windows 后静默启动到系统托盘',
     language: '界面语言', languageSub: '默认跟随浏览器语言',
     secAbout: '服务信息', httpPort: 'HTTP 端口', udpPort: '自动发现端口', access: '控制台访问', accessVal: '仅限本机（localhost）',
+    secUpdate: '软件更新', updCheck: '检查更新', updApply: '更新并重启', updUpToDate: '已是最新版本',
+    updAvail: '发现新版本 v{v} · 下载后校验 SHA-256 并自动重启', updChecking: '正在检查更新…',
+    updDownloading: '正在下载新版本… {p}%', updVerifying: '正在校验 SHA-256…', updRestarting: '更新完成，正在重启服务…',
+    updIdle: '自动检查 prismvr.pages.dev 发布版本', updErr: '检查或更新失败：{e}',
     lgSub: '扫描、头显连接与 AI 字幕记录'
   },
   en: {
@@ -836,6 +860,10 @@ const I18N = {
     autostart: 'Start with Windows', autostartSub: 'Launches silently to the tray after sign-in',
     language: 'Language', languageSub: 'Follows the browser language by default',
     secAbout: 'Server info', httpPort: 'HTTP port', udpPort: 'Discovery port', access: 'Console access', accessVal: 'This PC only (localhost)',
+    secUpdate: 'Software Update', updCheck: 'Check', updApply: 'Update & Restart', updUpToDate: 'Up to date',
+    updAvail: 'v{v} available · SHA-256 verified before restart', updChecking: 'Checking for updates…',
+    updDownloading: 'Downloading update… {p}%', updVerifying: 'Verifying SHA-256…', updRestarting: 'Update applied, restarting…',
+    updIdle: 'Checks prismvr.pages.dev for new releases', updErr: 'Update failed: {e}',
     lgSub: 'Scans, headset connections and AI subtitle jobs'
   }
 };
@@ -1308,6 +1336,29 @@ function renderSettings() {
   $('btnHost').disabled = !inp.value.trim() || inp.value.trim() === state.hostName;
   vis($('rowAutostart'), !!state.autostartSupported);
   setSwitch($('swAutostart'), !!state.autostart);
+  const u = state.update || {};
+  const curV = u.currentVersion || '0.4.0';
+  $('updTitle').textContent = 'PrismVR Server v' + curV;
+  const dotS = $('dotSettings');
+  if (dotS) { dotS.hidden = !u.updateAvailable; dotS.className = 'nav-dot info'; }
+  const busy = u.state === 'checking' || u.state === 'downloading' || u.state === 'verifying' || u.state === 'restarting';
+  $('btnUpdCheck').disabled = busy;
+  $('btnUpdApply').hidden = !u.updateAvailable || busy;
+  let subTxt = t('updIdle');
+  if (u.state === 'checking') subTxt = t('updChecking');
+  else if (u.state === 'downloading') subTxt = t('updDownloading', { p: u.progress || 0 });
+  else if (u.state === 'verifying') subTxt = t('updVerifying');
+  else if (u.state === 'restarting') subTxt = t('updRestarting');
+  else if (u.state === 'error' && u.error) subTxt = t('updErr', { e: u.error });
+  else if (u.updateAvailable) subTxt = t('updAvail', { v: u.latestVersion || '' });
+  else if (u.state === 'up_to_date') subTxt = t('updUpToDate');
+  $('updSub').textContent = subTxt;
+  const showBar = u.state === 'downloading' || u.state === 'verifying';
+  vis($('rowUpdProg'), showBar);
+  if (showBar) {
+    $('updBar').style.width = (u.progress || 0) + '%';
+    $('updPct').textContent = (u.progress || 0) + '%';
+  }
   setHTML($('aboutList'), [
     [t('httpPort'), String(state.port), true],
     [t('udpPort'), String(state.discoveryPort), true],
@@ -1423,6 +1474,14 @@ const ACTIONS = {
   async autostart() {
     const n = await guard(() => api('POST', '/api/admin/settings', { autostart: !state.autostart }));
     if (n) { adopt(n); toast(t('saved')); }
+  },
+  async checkUpdate() {
+    const u = await guard(() => api('POST', '/api/admin/update', { action: 'check' }));
+    if (u && state) { state.update = u; renderSettings(); }
+  },
+  async applyUpdate() {
+    const u = await guard(() => api('POST', '/api/admin/update', { action: 'apply' }));
+    if (u && state) { state.update = u; renderSettings(); }
   }
 };
 

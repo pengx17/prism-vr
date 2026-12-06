@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -325,5 +329,169 @@ func TestAdminDashboardAndRootManagement(t *testing.T) {
 	srv.routes().ServeHTTP(recHome, reqHome)
 	if recHome.Code != http.StatusOK || !strings.Contains(recHome.Body.String(), "PrismVR Server") {
 		t.Fatalf("dashboard HTML failed: code=%d", recHome.Code)
+	}
+}
+
+func TestScrubLRUQuantizeAndSpatialMVHEVC(t *testing.T) {
+	lru := newScrubLRU(2)
+	lru.put("a", []byte("1"))
+	lru.put("b", []byte("2"))
+	if _, ok := lru.get("a"); !ok {
+		t.Fatal("expected hit for a")
+	}
+	lru.put("c", []byte("3"))
+	if _, ok := lru.get("b"); ok {
+		t.Fatal("expected b to be evicted")
+	}
+	if got, ok := lru.get("a"); !ok || string(got) != "1" {
+		t.Fatalf("a = %q, %v", got, ok)
+	}
+
+	if q := quantizeScrubSec(13.2, 600); q != 14 {
+		t.Fatalf("quantizeScrubSec(13.2, 600) = %d, want 14", q)
+	}
+	if q := quantizeScrubSec(123.0, 7200); q != 125 {
+		t.Fatalf("quantizeScrubSec(123, 7200) = %d, want 125", q)
+	}
+	if q := quantizeScrubSec(-5.0, 60); q != 0 {
+		t.Fatalf("quantizeScrubSec(-5, 60) = %d, want 0", q)
+	}
+
+	dir := t.TempDir()
+	spatialPath := filepath.Join(dir, "IMG_0001.MOV")
+	payload := append([]byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'q', 't', ' ', ' ', 0, 0, 0, 0, 'q', 't', ' ', ' '},
+		[]byte{0, 0, 0, 24, 'm', 'o', 'o', 'v', 'v', 'e', 'x', 'u', 0, 0, 0, 0, 's', 't', 'r', 'i', 0, 0, 0, 0}...)
+	if err := os.WriteFile(spatialPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !detectSpatialMVHEVC(spatialPath) {
+		t.Fatal("expected detectSpatialMVHEVC true for vexu+stri MOV")
+	}
+
+	plainPath := filepath.Join(dir, "plain.mp4")
+	plainPayload := append([]byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0, 'i', 's', 'o', 'm'},
+		[]byte{0, 0, 0, 16, 'm', 'o', 'o', 'v', 'm', 'v', 'h', 'd', 0, 0, 0, 0}...)
+	if err := os.WriteFile(plainPath, plainPayload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if detectSpatialMVHEVC(plainPath) {
+		t.Fatal("expected detectSpatialMVHEVC false for plain MP4")
+	}
+	if p := detectProjection("Vacation_SpatialVideo.mov", 1920, 1080); p != "spatial_mvhevc" {
+		t.Fatalf("detectProjection spatial = %q, want spatial_mvhevc", p)
+	}
+
+	srv := &Server{
+		roots:      []RootDef{{ID: "r1", Label: "R1", Dir: dir}},
+		rootMap:    map[string]RootDef{"r1": {ID: "r1", Label: "R1", Dir: dir}},
+		dataDir:    t.TempDir(),
+		thumbDir:   t.TempDir(),
+		meta:       make(map[string]VideoMeta),
+		state:      make(map[string]VideoState),
+		thumbSem:   make(chan struct{}, 1),
+		probeSem:   make(chan struct{}, 1),
+		scrubSem:   make(chan struct{}, 1),
+		scrubCache: newScrubLRU(8),
+	}
+	recBad := httptest.NewRecorder()
+	srv.routes().ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, "/api/scrub?root=r1&path=../secret&t=10", nil))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("scrub traversal = %d, want 400", recBad.Code)
+	}
+}
+
+func BenchmarkDirCountUncached(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 20; i++ {
+		sub := filepath.Join(dir, fmt.Sprintf("pack_%02d", i))
+		_ = os.MkdirAll(sub, 0o755)
+		for j := 0; j < 5; j++ {
+			_ = os.WriteFile(filepath.Join(sub, fmt.Sprintf("clip_%d.mp4", j)), []byte("x"), 0o644)
+		}
+	}
+	srv := &Server{}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = srv.countVideosRecursive(dir)
+	}
+}
+
+func BenchmarkDirCountCached(b *testing.B) {
+	dir := b.TempDir()
+	for i := 0; i < 20; i++ {
+		sub := filepath.Join(dir, fmt.Sprintf("pack_%02d", i))
+		_ = os.MkdirAll(sub, 0o755)
+		for j := 0; j < 5; j++ {
+			_ = os.WriteFile(filepath.Join(sub, fmt.Sprintf("clip_%d.mp4", j)), []byte("x"), 0o644)
+		}
+	}
+	srv := &Server{}
+	_ = srv.cachedCountVideosRecursive(dir)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = srv.cachedCountVideosRecursive(dir)
+	}
+}
+
+func TestUpdaterSemverCheckAndVerify(t *testing.T) {
+	if compareSemver("0.4.1", "0.4.0") <= 0 {
+		t.Fatal("0.4.1 should be > 0.4.0")
+	}
+	if compareSemver("v0.4.0", "0.4.0") != 0 {
+		t.Fatal("v0.4.0 should equal 0.4.0")
+	}
+	if compareSemver("0.3.9", "0.4.0") >= 0 {
+		t.Fatal("0.3.9 should be < 0.4.0")
+	}
+
+	payload := []byte("fake-prism-server-binary-payload-v0.9.0")
+	sum := sha256.Sum256(payload)
+	goodHash := hex.EncodeToString(sum[:])
+
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "0.9.0",
+				"server": map[string]any{
+					"filename": "prism-server-windows-x64.exe",
+					"url":      ts.URL + "/bin.exe",
+					"size":     len(payload),
+					"sha256":   goodHash,
+				},
+			})
+		case "/bin.exe":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	u := newUpdater(nil)
+	u.manifestURL = ts.URL + "/latest.json"
+	st, err := u.check(context.Background())
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	if !st.UpdateAvailable || st.LatestVersion != "0.9.0" || st.State != "available" {
+		t.Fatalf("unexpected update status: %+v", st)
+	}
+
+	dst := filepath.Join(t.TempDir(), "server.exe")
+	if err := u.downloadAndVerify(context.Background(), dst); err != nil {
+		t.Fatalf("downloadAndVerify valid failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(dst)
+	if err != nil || string(gotBytes) != string(payload) {
+		t.Fatalf("downloaded content mismatch")
+	}
+
+	u.mu.Lock()
+	u.st.SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+	u.mu.Unlock()
+	if err := u.downloadAndVerify(context.Background(), filepath.Join(t.TempDir(), "bad.exe")); err == nil {
+		t.Fatal("expected sha256 mismatch error")
 	}
 }

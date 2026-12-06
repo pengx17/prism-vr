@@ -61,6 +61,16 @@ pub struct SubTrackItem {
   pub complete : Bool
 }
 
+pub struct UpdateInfo {
+  pub cur_ver : String
+  pub latest_ver : String
+  pub available : Bool
+  pub state : String
+  pub progress : Int
+  pub size_label : String
+  pub error_msg : String
+}
+
 pub fn cmd_play(item : MediaItem, fallback_root : String) -> Unit {
   let r = if item.root_id.length() > 0 { item.root_id } else { fallback_root }
   c_prism_cmd_play(
@@ -116,6 +126,13 @@ pub fn cmd_set_sub_offset(sec : Double) -> Unit { c_prism_cmd_action(28, 0, sec)
 pub fn cmd_scan_dlna() -> Unit { c_prism_cmd_action(29, 0, 0.0) }
 pub fn cmd_set_sub_style(style : Int) -> Unit { c_prism_cmd_action(30, style, 0.0) }
 pub fn cmd_set_sub_follow(follow : Int) -> Unit { c_prism_cmd_action(31, follow, 0.0) }
+pub fn cmd_set_env_mode(mode : Int) -> Unit { c_prism_cmd_action(32, mode, 0.0) }
+pub fn cmd_set_immersion(v : Double) -> Unit { c_prism_cmd_action(33, 0, v) }
+pub fn cmd_set_cinema_curved(on : Bool) -> Unit { c_prism_cmd_action(34, if on { 1 } else { 0 }, 0.0) }
+pub fn cmd_set_seat_preset(seat : Int) -> Unit { c_prism_cmd_action(35, seat, 0.0) }
+pub fn cmd_set_soft_edge(on : Bool) -> Unit { c_prism_cmd_action(36, if on { 1 } else { 0 }, 0.0) }
+pub fn cmd_check_update() -> Unit { c_prism_cmd_action(37, 0, 0.0) }
+pub fn cmd_apply_update() -> Unit { c_prism_cmd_action(38, 0, 0.0) }
 
 pub fn state_gen() -> Int { c_prism_state_gen() }
 pub fn pointer_x() -> Double { c_prism_pointer_x() }
@@ -310,6 +327,19 @@ pub fn parse_sub_tracks(raw : String) -> Array[SubTrackItem] {
     i = i + 1
   }
   out
+}
+
+pub fn parse_update_info(raw : String) -> UpdateInfo {
+  let cols = split_by(raw, 9)
+  UpdateInfo::{
+    cur_ver: if cols.length() >= 1 && cols[0].length() > 0 { cols[0] } else { "0.4.0" },
+    latest_ver: if cols.length() >= 2 { cols[1] } else { "" },
+    available: if cols.length() >= 3 { cols[2] == "1" } else { false },
+    state: if cols.length() >= 4 { cols[3] } else { "idle" },
+    progress: if cols.length() >= 5 { parse_int_or(cols[4], 0) } else { 0 },
+    size_label: if cols.length() >= 6 { cols[5] } else { "" },
+    error_msg: if cols.length() >= 7 { cols[6] } else { "" },
+  }
 }
 
 pub fn format_time(sec : Double) -> String {

@@ -36,6 +36,7 @@ type VideoMeta struct {
 	DurationSec float64 `json:"durationSec"`
 	Size        int64   `json:"size"`
 	ModUnix     int64   `json:"modUnix"`
+	IsSpatial   bool    `json:"isSpatial,omitempty"`
 }
 
 type VideoState struct {
@@ -80,7 +81,8 @@ type Server struct {
 	hostName   string
 	port       int
 
-	subs *SubtitleManager
+	subs    *SubtitleManager
+	updater *Updater
 
 	metaMu      sync.RWMutex
 	meta        map[string]VideoMeta
@@ -95,8 +97,21 @@ type Server struct {
 	logMu sync.Mutex
 	logs  []LogEntry
 
-	thumbSem chan struct{}
-	probeSem chan struct{}
+	thumbSem   chan struct{}
+	probeSem   chan struct{}
+	scrubSem   chan struct{}
+	scrubCache *scrubLRU
+	spatialMu  sync.Mutex
+
+	metaSaveMu    sync.Mutex
+	metaSaveTimer *time.Timer
+	dirCountMu    sync.RWMutex
+	dirCounts     map[string]cachedDirCount
+}
+
+type cachedDirCount struct {
+	count int
+	at    time.Time
 }
 
 var videoExts = map[string]bool{
@@ -364,6 +379,9 @@ func detectProjection(name string, w, h int) string {
 			return "vr180_sbs"
 		}
 	}
+	if strings.Contains(low, "mvhevc") || strings.Contains(low, "mv-hevc") || strings.Contains(low, "spatial_video") || strings.Contains(low, "spatialvideo") {
+		return "spatial_mvhevc"
+	}
 	if isLR {
 		return "flat_sbs"
 	}
@@ -447,9 +465,47 @@ func (s *Server) saveMeta() {
 	s.metaMu.RLock()
 	b, err := json.Marshal(s.meta)
 	s.metaMu.RUnlock()
-	if err == nil {
+	if err == nil && s.dataDir != "" {
 		_ = os.WriteFile(filepath.Join(s.dataDir, "meta.json"), b, 0o644)
 	}
+}
+
+func (s *Server) scheduleSaveMeta() {
+	s.metaSaveMu.Lock()
+	defer s.metaSaveMu.Unlock()
+	if s.metaSaveTimer != nil {
+		s.metaSaveTimer.Reset(1500 * time.Millisecond)
+		return
+	}
+	s.metaSaveTimer = time.AfterFunc(1500*time.Millisecond, func() {
+		s.saveMeta()
+	})
+}
+
+func (s *Server) invalidateDirCountCache() {
+	s.dirCountMu.Lock()
+	s.dirCounts = nil
+	s.dirCountMu.Unlock()
+}
+
+func (s *Server) cachedCountVideosRecursive(dirFull string) int {
+	now := time.Now()
+	s.dirCountMu.RLock()
+	if s.dirCounts != nil {
+		if entry, ok := s.dirCounts[dirFull]; ok && now.Sub(entry.at) < 15*time.Second {
+			s.dirCountMu.RUnlock()
+			return entry.count
+		}
+	}
+	s.dirCountMu.RUnlock()
+	n := s.countVideosRecursive(dirFull)
+	s.dirCountMu.Lock()
+	if s.dirCounts == nil {
+		s.dirCounts = make(map[string]cachedDirCount)
+	}
+	s.dirCounts[dirFull] = cachedDirCount{count: n, at: now}
+	s.dirCountMu.Unlock()
+	return n
 }
 
 func (s *Server) saveState() {
@@ -514,11 +570,12 @@ func (s *Server) probeMetaSync(key, fullPath string, fi os.FileInfo) (VideoMeta,
 		DurationSec: dur,
 		Size:        fi.Size(),
 		ModUnix:     fi.ModTime().Unix(),
+		IsSpatial:   detectSpatialMVHEVC(fullPath),
 	}
 	s.metaMu.Lock()
 	s.meta[key] = vm
 	s.metaMu.Unlock()
-	s.saveMeta()
+	s.scheduleSaveMeta()
 	return vm, true
 }
 
@@ -593,7 +650,11 @@ func (s *Server) buildVideoEntry(rootID, relPath, displayName, fullPath string, 
 
 	proj := st.Projection
 	if proj == "" {
-		proj = detectProjection(info.Name()+" "+displayName, vm.Width, vm.Height)
+		if vm.IsSpatial {
+			proj = "spatial_mvhevc"
+		} else {
+			proj = detectProjection(info.Name()+" "+displayName, vm.Width, vm.Height)
+		}
 	}
 	durSec := vm.DurationSec
 	if durSec <= 0 && st.DurationMs > 0 {
@@ -821,7 +882,7 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 	roots := s.snapshotRoots()
 	rootsResp := make([]RootDef, len(roots))
 	for i, rd := range roots {
-		rd.VideoCount = s.countVideosRecursive(rd.Dir)
+		rd.VideoCount = s.cachedCountVideosRecursive(rd.Dir)
 		rootsResp[i] = rd
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1003,29 +1064,50 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	s.recordClientActivity(r, "play")
 	rootID := r.URL.Query().Get("root")
 	rel := r.URL.Query().Get("path")
-	full, _, err := s.resolvePath(rootID, rel)
+	full, cleanRel, err := s.resolvePath(rootID, rel)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	f, err := os.Open(full)
+	fi, err := os.Stat(full)
+	if err != nil || fi.IsDir() {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	servePath := full
+	if r.URL.Query().Get("raw") != "1" {
+		wantSpatial := r.URL.Query().Get("spatial") == "sbs"
+		if !wantSpatial {
+			key := s.stateKey(rootID, cleanRel)
+			s.metaMu.RLock()
+			vm := s.meta[key]
+			s.metaMu.RUnlock()
+			wantSpatial = vm.IsSpatial
+		}
+		if wantSpatial {
+			if sbsPath, serr := s.ensureSpatialSBSFile(r.Context(), s.stateKey(rootID, cleanRel), full, fi); serr == nil {
+				servePath = sbsPath
+			}
+		}
+	}
+	f, err := os.Open(servePath)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || fi.IsDir() {
+	sfi, err := f.Stat()
+	if err != nil || sfi.IsDir() {
 		http.Error(w, "not a file", http.StatusBadRequest)
 		return
 	}
-	ext := strings.ToLower(filepath.Ext(full))
+	ext := strings.ToLower(filepath.Ext(servePath))
 	if ext == ".mkv" {
 		w.Header().Set("Content-Type", "video/x-matroska")
 	} else if ct := mime.TypeByExtension(ext); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+	http.ServeContent(w, r, sfi.Name(), sfi.ModTime(), f)
 }
 
 func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
@@ -1180,6 +1262,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/recent", s.handleRecent)
 	mux.HandleFunc("/api/media", s.handleMedia)
 	mux.HandleFunc("/api/thumb", s.handleThumb)
+	mux.HandleFunc("/api/scrub", s.handleScrub)
 	mux.HandleFunc("/api/progress", s.handleProgress)
 	mux.HandleFunc("/api/subs", s.handleSubsList)
 	mux.HandleFunc("/api/subs/cues", s.handleSubsCues)
@@ -1198,6 +1281,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/admin/subs/download", s.handleAdminSubsDownload)
 	mux.HandleFunc("/api/admin/subs/pregen", s.handleAdminSubsPregen)
 	mux.HandleFunc("/api/admin/subs/export", s.handleAdminSubsExport)
+	mux.HandleFunc("/api/admin/update", s.handleAdminUpdate)
 	return mux
 }
 
@@ -1242,13 +1326,18 @@ func main() {
 		state:      make(map[string]VideoState),
 		thumbSem:   make(chan struct{}, 3),
 		probeSem:   make(chan struct{}, 4),
+		scrubSem:   make(chan struct{}, 2),
+		scrubCache: newScrubLRU(128),
 	}
+	cleanupOldBinary()
 	srv.subs = newSubtitleManager(srv)
+	srv.updater = newUpdater(srv)
 	srv.loadOrInitConfig(*name)
 	srv.loadCaches()
-	srv.addLog(fmt.Sprintf("服务已启动 · 监听 %s · %d 个媒体目录", *addr, len(srv.snapshotRoots())))
+	srv.addLog(fmt.Sprintf("服务已启动 · v%s · 监听 %s · %d 个媒体目录", ServerVersion, *addr, len(srv.snapshotRoots())))
 	go srv.prewarmRoots()
 	srv.subs.startPregenWatcher()
+	srv.updater.startBackgroundLoop()
 	startDiscoveryResponder(srv, port)
 
 	httpSrv := &http.Server{Handler: srv.routes()}

@@ -65,6 +65,17 @@ fn make_state(
     sub_follow: signals::signal(1),
     sub_tracks_raw: signals::signal("ai:bi:zh-CN\tAI 双语 (zh-CN)\tai_bi\t1\nai:tr:zh-CN\tAI 译文 (zh-CN)\tai_tr\t1\nai:orig\tAI 原文 (ja)\tai_orig\t1"),
     sub_job_msg: signals::signal(""),
+    env_mode: signals::signal(0),
+    immersion: signals::signal(0.78),
+    cinema_curved: signals::signal(true),
+    seat_preset: signals::signal(2),
+    soft_edge: signals::signal(true),
+    hand_tracking: signals::signal(true),
+    scrub_base_url: signals::signal("/tmp/prism_t6.png"),
+    scrub_preview_active: signals::signal(false),
+    scrub_preview_sec: signals::signal(1425.0),
+    scrub_preview_frac: signals::signal(0.41),
+    update_info_raw: signals::signal("0.4.0\t0.4.0\t0\tup_to_date\t0\t6.5 MB\t"),
   }
 }
 
@@ -166,7 +177,7 @@ pub fn main(_world : World) -> Int {
   let ok5 = film::picture(
     fn(root : view::View) -> Unit {
       let st = make_state(true, true, true, "all", "", 0, recent_data, flat_items)
-      st.popover_tab.set(1)
+      st.popover_tab.set(2)
       build_shot(root, st, "/tmp/prism_bg_hud.png")
     },
     path="v26_sub_popover.png",
@@ -178,5 +189,37 @@ pub fn main(_world : World) -> Int {
     theme=lg::ui_theme,
   )
 
-  if ok1 && ok2 && ok3 && ok4 && ok5 { 0 } else { 1 }
+  let ok6 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(true, true, true, "all", "", 0, recent_data, flat_items)
+      st.popover_tab.set(1)
+      build_shot(root, st, "/tmp/prism_bg_hud.png")
+    },
+    path="v33_cinema_popover.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  let ok7 = film::picture(
+    fn(root : view::View) -> Unit {
+      let st = make_state(true, true, false, "all", "", 0, recent_data, flat_items)
+      st.scrub_preview_active.set(true)
+      st.scrub_preview_sec.set(1425.0)
+      st.scrub_preview_frac.set(0.41)
+      build_shot(root, st, "/tmp/prism_bg_hud.png")
+    },
+    path="v33_scrub_preview.png",
+    w=960.0,
+    h=600.0,
+    scale=2.0,
+    dark=true,
+    at=500.0,
+    theme=lg::ui_theme,
+  )
+
+  if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 { 0 } else { 1 }
 }

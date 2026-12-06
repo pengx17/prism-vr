@@ -528,6 +528,18 @@ fn mount_slider(
   let _ = v.width_share(view::Live::Is(1.0))
 }
 
+fn scrub_preview_url(base : String, sec : Double) -> String {
+  if base.length() == 0 {
+    return ""
+  }
+  let last = base[base.length() - 1]
+  if last != 61 {
+    return base
+  }
+  let q = (clamp_d(sec, 0.0, 86400.0) / 2.0).round().to_int() * 2
+  "\{base}\{q}"
+}
+
 fn mount_vr_seekbar(
   parent : view::View,
   st : PrismState,
@@ -546,14 +558,19 @@ fn mount_vr_seekbar(
     parent,
     val_f,
     fn(f : Double) -> Unit {
+      let cf = clamp_d(f, 0.0, 1.0)
       scrubbing.set(true)
-      scrub_frac.set(clamp_d(f, 0.0, 1.0))
+      scrub_frac.set(cf)
+      st.scrub_preview_active.set(true)
+      st.scrub_preview_frac.set(cf)
+      st.scrub_preview_sec.set(st.dur_sec.untracked() * cf)
     },
     fn() { "Seek" },
     least=0.0,
     most=1.0,
     committed=fn(f : Double) -> Unit {
       scrubbing.set(false)
+      st.scrub_preview_active.set(false)
       let dur = st.dur_sec.untracked()
       if dur > 0.1 {
         cmd_seek_abs(dur * clamp_d(f, 0.0, 1.0))
@@ -869,6 +886,17 @@ pub struct PrismState {
   pub sub_follow : signals::Signal[Int]
   pub sub_tracks_raw : signals::Signal[String]
   pub sub_job_msg : signals::Signal[String]
+  pub env_mode : signals::Signal[Int]
+  pub immersion : signals::Signal[Double]
+  pub cinema_curved : signals::Signal[Bool]
+  pub seat_preset : signals::Signal[Int]
+  pub soft_edge : signals::Signal[Bool]
+  pub hand_tracking : signals::Signal[Bool]
+  pub scrub_base_url : signals::Signal[String]
+  pub scrub_preview_active : signals::Signal[Bool]
+  pub scrub_preview_sec : signals::Signal[Double]
+  pub scrub_preview_frac : signals::Signal[Double]
+  pub update_info_raw : signals::Signal[String]
 }
 
 fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
@@ -1252,35 +1280,90 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
       rigid
     >
       <ui::Col gap={3.0}>
-        <ui::Text size={14.0} weight={600} color={c_ink} text="PrismVR v0.3 · Meta Quest 3" lines={1} />
+        <ui::Text
+          size={14.0}
+          weight={600}
+          color={c_ink}
+          text_by=>{
+            let u = parse_update_info(st.update_info_raw.get())
+            "PrismVR v\{u.cur_ver} · Meta Quest 3"
+          }
+          lines={1}
+        />
         <ui::Text
           size={12.0}
           weight={400}
           color={c_ink_55}
           text_by=>{
-            let ci = parse_conn_info(st.conn_info_raw.get())
-            if st.is_en.get() {
-              "OpenXR + Media3 + Invar GLES3  ·  \{st.actual_hz.get()} Hz  ·  Local \{ci.local_count}"
+            let u = parse_update_info(st.update_info_raw.get())
+            let en = st.is_en.get()
+            if u.state == "downloading" {
+              tr(en, "正在下载 v\{u.latest_ver}（\{u.progress}%）…", "Downloading v\{u.latest_ver} (\{u.progress}%)…")
+            } else if u.state == "verifying" {
+              tr(en, "正在校验 SHA-256…", "Verifying SHA-256…")
+            } else if u.state == "installing" {
+              tr(en, "已调起系统安装器，请确认更新", "Installer opened — confirm update")
+            } else if u.state == "checking" {
+              tr(en, "正在检查新版本…", "Checking for updates…")
+            } else if u.available {
+              tr(en, "发现新版本 v\{u.latest_ver}（\{u.size_label}）· 点击右侧一键更新", "Update v\{u.latest_ver} (\{u.size_label}) available")
+            } else if u.state == "up_to_date" {
+              tr(en, "已是最新版本 · OpenXR + Media3 + Invar", "Up to date · OpenXR + Media3 + Invar")
             } else {
-              "OpenXR + Media3 + Invar GLES3  ·  当前 \{st.actual_hz.get()} Hz  ·  本机 \{ci.local_count} 部"
+              let ci = parse_conn_info(st.conn_info_raw.get())
+              if en {
+                "OpenXR + Media3 + Invar GLES3  ·  \{st.actual_hz.get()} Hz  ·  Local \{ci.local_count}"
+              } else {
+                "OpenXR + Media3 + Invar GLES3  ·  当前 \{st.actual_hz.get()} Hz  ·  本机 \{ci.local_count} 部"
+              }
             }
           }
           lines={1}
         />
       </ui::Col>
       <ui::Spacer />
-      <ui::Row
-        height={32.0}
-        pad_x={14.0}
-        radius={16.0}
-        align={.Middle}
-        rigid
-        on_press=>{ cmd_rescan_local() }
-        ref_view={fn(b : view::View) -> Unit {
-          attach_pill_feel(b, (116.0, 32.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
-        }}
-      >
-        <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描本机视频", "Scan Local")} lines={1} />
+      <ui::Row align={.Middle} gap={8.0} rigid>
+        <ui::Show when={fn() { parse_update_info(st.update_info_raw.get()).available }} at_once>
+          <ui::Row
+            height={32.0}
+            pad_x={14.0}
+            radius={16.0}
+            align={.Middle}
+            rigid
+            on_press=>{ cmd_apply_update() }
+            ref_view={fn(b : view::View) -> Unit {
+              attach_pill_feel(b, (108.0, 32.0), c_on_white, c_ink, 0L, 0L, 0.0)
+            }}
+          >
+            <ui::Text size={12.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "下载并更新", "Update Now")} lines={1} />
+          </ui::Row>
+        </ui::Show>
+        <ui::Row
+          height={32.0}
+          pad_x={14.0}
+          radius={16.0}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_check_update() }
+          ref_view={fn(b : view::View) -> Unit {
+            attach_pill_feel(b, (96.0, 32.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
+          }}
+        >
+          <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "检查更新", "Check Update")} lines={1} />
+        </ui::Row>
+        <ui::Row
+          height={32.0}
+          pad_x={14.0}
+          radius={16.0}
+          align={.Middle}
+          rigid
+          on_press=>{ cmd_rescan_local() }
+          ref_view={fn(b : view::View) -> Unit {
+            attach_pill_feel(b, (104.0, 32.0), c_fill_12, c_fill_22, c_border_soft, c_border_mid, 1.0)
+          }}
+        >
+          <ui::Text size={12.5} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "扫描本机", "Scan Local")} lines={1} />
+        </ui::Row>
       </ui::Row>
     </ui::Row>
   </ui::Col>
@@ -1337,9 +1420,20 @@ pub fn build_app(root : view::View) -> Unit {
     sub_follow: signals::signal(1),
     sub_tracks_raw: signals::signal(""),
     sub_job_msg: signals::signal(""),
+    env_mode: signals::signal(0),
+    immersion: signals::signal(0.78),
+    cinema_curved: signals::signal(true),
+    seat_preset: signals::signal(2),
+    soft_edge: signals::signal(false),
+    hand_tracking: signals::signal(false),
+    scrub_base_url: signals::signal(""),
+    scrub_preview_active: signals::signal(false),
+    scrub_preview_sec: signals::signal(0.0),
+    scrub_preview_frac: signals::signal(0.0),
+    update_info_raw: signals::signal(""),
   }
 
-  let snap = FixedArray::make(32, 0.0)
+  let snap = FixedArray::make(38, 0.0)
   let last_gen = signals::signal(-1)
 
   let _ = ui::on_before_frame(fn() -> Unit {
@@ -1379,6 +1473,12 @@ pub fn build_app(root : view::View) -> Unit {
       set_bool_if(st.sub_ai_ready, snap[29] > 0.5)
       set_int_if(st.sub_style, snap[30].to_int())
       set_int_if(st.sub_follow, snap[31].to_int())
+      set_int_if(st.env_mode, snap[32].to_int())
+      set_double_if(st.immersion, snap[33])
+      set_bool_if(st.cinema_curved, snap[34] > 0.5)
+      set_int_if(st.seat_preset, snap[35].to_int())
+      set_bool_if(st.soft_edge, snap[36] > 0.5)
+      set_bool_if(st.hand_tracking, snap[37] > 0.5)
 
       set_str_if(st.status_msg, state_text(1))
       let r_raw = state_text(2)
@@ -1396,6 +1496,8 @@ pub fn build_app(root : view::View) -> Unit {
       set_str_if(st.conn_info_raw, state_text(12))
       set_str_if(st.sub_tracks_raw, state_text(13))
       set_str_if(st.sub_job_msg, state_text(14))
+      set_str_if(st.scrub_base_url, state_text(15))
+      set_str_if(st.update_info_raw, state_text(16))
     }
   })
 
@@ -1437,6 +1539,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
     "M 4 9 A 2 2 0 0 1 6 7 H 18 A 2 2 0 0 1 20 9 V 15 A 2 2 0 0 1 18 17 H 14 L 12 14.5 L 10 17 H 6 A 2 2 0 0 1 4 15 Z",
   ]
   let ic_restart = ["M 4 12 A 8 8 0 1 0 6.34 6.34", "M 6 3.5 V 7.5 H 10"]
+  let ic_cinema = [
+    "M 3 7 Q 12 4.5 21 7 V 17 Q 12 14.5 3 17 Z",
+    "M 8 20 H 16",
+  ]
   let ic_hide = ["M 6 9 L 12 15 L 18 9"]
   let ic_logo = [
     "M 10 4 L 17 18 H 3 Z",
@@ -2003,8 +2109,8 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 <ui::Box ref_view={fn(pt : view::View) -> Unit {
                   mount_segmented_dyn(
                     pt,
-                    ["画面调节", "字幕与 AI"],
-                    ["Display", "Subtitles & AI"],
+                    ["画面", "影院与透视", "字幕与 AI"],
+                    ["Display", "Cinema & Room", "Subtitles"],
                     st.is_en,
                     fn() { st.popover_tab.get() },
                     fn(i : Int) -> Unit { st.popover_tab.set(i) },
@@ -2178,6 +2284,144 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Show>
 
               <ui::Show when={fn() { st.popover_tab.get() == 1 }} at_once>
+                <ui::Col gap={11.0} ref_view={fn(tc : view::View) -> Unit {
+                  let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
+                  let _ = tc
+                    .alpha(view::Live::By(fn() { 0.35 + 0.65 * p() }))
+                    .moved_by(
+                      fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { ((1.0 - p()) * 6.0, 0.0) },
+                      fn(_w : Double, _h : Double) -> Double { 0.0 },
+                    )
+                }}>
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "环境", "Room")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(er : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        er,
+                        ["智能透视", "透视常开", "纯黑影院"],
+                        ["Auto Dim", "Passthrough", "Cinema"],
+                        st.is_en,
+                        fn() { st.env_mode.get() },
+                        fn(i : Int) -> Unit {
+                          st.env_mode.set(i)
+                          cmd_set_env_mode(i)
+                        },
+                        360.0,
+                        34.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "暗化度", "Dimming")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(ims : view::View) -> Unit {
+                      mount_slider(
+                        ims,
+                        fn() { st.immersion.get() },
+                        fn(v : Double) -> Unit {
+                          st.immersion.set(v)
+                          cmd_set_immersion(v)
+                        },
+                        0.0,
+                        1.0,
+                        0.05,
+                      )
+                    }} />
+                    <ui::Row width={48.0} along={.End} rigid>
+                      <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_pct(st.immersion.get())} lines={1} />
+                    </ui::Row>
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "选座", "Seat")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(sr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        sr,
+                        ["前排 IMAX", "中排黄金", "后排观影"],
+                        ["Front", "Middle", "Back"],
+                        st.is_en,
+                        fn() {
+                          let sp = st.seat_preset.get()
+                          if sp == 1 { 0 } else if sp == 3 { 2 } else { 1 }
+                        },
+                        fn(i : Int) -> Unit {
+                          let seat = i + 1
+                          st.seat_preset.set(seat)
+                          let dist = if seat == 1 { 1.75 } else if seat == 3 { 3.35 } else { 2.40 }
+                          st.distance.set(dist)
+                          cmd_set_seat_preset(seat)
+                        },
+                        360.0,
+                        34.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Col gap={2.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "弧形巨幕（2D / 3D）", "Curved Cinema Screen")} lines={1} />
+                      <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "影院级柱面弯屏，搭配暗场周遭微光", "Cylindrical theater arc with soft ambient sheen")} lines={1} />
+                    </ui::Col>
+                    <ui::Spacer />
+                    <ui::Box ref_view={fn(ct : view::View) -> Unit {
+                      mount_toggle(ct, st.cinema_curved, fn(v : Bool) -> Unit { cmd_set_cinema_curved(v) })
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Col gap={2.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "空间柔边立体窗", "Soft-Edge Spatial Window")} lines={1} />
+                      <ui::Text size={11.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "3D 与 MV-HEVC 空间视频自动柔化边缘减疲劳", "Feathered vignette border for 3D & MV-HEVC spatial video")} lines={1} />
+                    </ui::Col>
+                    <ui::Spacer />
+                    <ui::Box ref_view={fn(setog : view::View) -> Unit {
+                      mount_toggle(setog, st.soft_edge, fn(v : Bool) -> Unit { cmd_set_soft_edge(v) })
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row
+                    height={30.0}
+                    pad_x={12.0}
+                    radius={15.0}
+                    bg={c_fill_08}
+                    border_color={c_border_soft}
+                    border_width={1.0}
+                    align={.Middle}
+                    gap={8.0}
+                    rigid
+                  >
+                    <ui::Box
+                      width={7.0}
+                      height={7.0}
+                      radius={3.5}
+                      bg_by=>{if st.hand_tracking.get() { c_green } else { c_ink_45 }}
+                    />
+                    <ui::Text
+                      size={12.0}
+                      weight={500}
+                      color={c_ink_70}
+                      text_by=>{
+                        if st.hand_tracking.get() {
+                          tr(st.is_en.get(), "裸手追踪已激活 · 捏合点击 / 拖拽进度条", "Hand Tracking Active · Pinch to click & scrub")
+                        } else {
+                          tr(st.is_en.get(), "放下手柄可自动切裸手捏合播控", "Put controllers down for bare-hand pinch control")
+                        }
+                      }
+                      lines={1}
+                    />
+                  </ui::Row>
+                </ui::Col>
+              </ui::Show>
+
+              <ui::Show when={fn() { st.popover_tab.get() == 2 }} at_once>
                 <ui::Col gap={7.0} ref_view={fn(tc : view::View) -> Unit {
                   let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
                   let _ = tc
@@ -2480,6 +2724,73 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               )
           }}
         >
+          <ui::Show when={fn() { !st.popover_open.get() && (st.scrub_preview_active.get() || st.scrub_active.get()) }} at_once>
+            <ui::Box width={720.0} height={138.0} rigid>
+              <ui::Box
+                over
+                width={188.0}
+                height={136.0}
+                radius={16.0}
+                bg={c_pop_bg}
+                border_color={c_border_mid}
+                border_width={1.0}
+                clip
+                ref_view={fn(card : view::View) -> Unit {
+                  let _ = card
+                    .points(view::Live::Is(false))
+                    .offset(view::Live::By(fn() {
+                      let frac = if st.scrub_preview_active.get() {
+                        st.scrub_preview_frac.get()
+                      } else {
+                        let d = st.dur_sec.get()
+                        if d > 0.1 { clamp_d(st.scrub_target_sec.get() / d, 0.0, 1.0) } else { 0.5 }
+                      }
+                      let cx = clamp_d(86.0 + frac * 548.0 - 94.0, 0.0, 532.0)
+                      (cx, 0.0)
+                    }))
+                    .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
+                    .shadow_outside(view::Live::Is(true))
+                  mount_top_rim(card, 188.0, 16.0)
+                }}
+              >
+                <ui::Col width={188.0} pad={6.0} gap={5.0}>
+                  <ui::Box width={176.0} height={99.0} radius={10.0} bg={0x0E1016FFL} clip>
+                    <ui::Image
+                      src_by=>{
+                        let sec = if st.scrub_preview_active.get() { st.scrub_preview_sec.get() } else { st.scrub_target_sec.get() }
+                        scrub_preview_url(st.scrub_base_url.get(), sec)
+                      }
+                      max_px={320}
+                      width={176.0}
+                      height={99.0}
+                      cover
+                      fade={false}
+                    />
+                  </ui::Box>
+                  <ui::Row width={176.0} height={20.0} along={.Middle} align={.Middle} gap={5.0} rigid>
+                    <ui::Text
+                      size={12.5}
+                      weight={600}
+                      color={c_ink}
+                      text_by=>{
+                        let sec = if st.scrub_preview_active.get() { st.scrub_preview_sec.get() } else { st.scrub_target_sec.get() }
+                        format_time(sec)
+                      }
+                      lines={1}
+                    />
+                    <ui::Text
+                      size={11.5}
+                      weight={400}
+                      color={c_ink_45}
+                      text_by=>{if st.dur_sec.get() > 0.1 { "/ \{format_time(st.dur_sec.get())}" } else { "" }}
+                      lines={1}
+                    />
+                  </ui::Row>
+                </ui::Col>
+              </ui::Box>
+            </ui::Box>
+          </ui::Show>
+
           <ui::Box
             width={720.0}
             radius={34.0}
@@ -2542,21 +2853,21 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   />
                 </ui::Col>
 
-                <ui::Row align={.Middle} gap={6.0} rigid>
+                <ui::Row align={.Middle} gap={4.0} rigid>
                   <ui::Show when={fn() { st.show_restart_hint.get() }} at_once>
                     <ui::Box ref_view={fn(rb : view::View) -> Unit {
                       mount_icon_btn(rb, ic_restart, fn() { false }, fn() { cmd_restart() })
                     }} />
                   </ui::Show>
                   <ui::Box width={44.0} height={44.0} ref_view={fn(cb : view::View) -> Unit {
-                    mount_icon_btn(cb, ic_cc, fn() { st.popover_open.get() && st.popover_tab.get() == 1 }, fn() {
+                    mount_icon_btn(cb, ic_cc, fn() { st.popover_open.get() && st.popover_tab.get() == 2 }, fn() {
                       let open_now = st.popover_open.untracked()
                       let tab_now = st.popover_tab.untracked()
-                      if open_now && tab_now == 1 {
+                      if open_now && tab_now == 2 {
                         st.popover_open.set(false)
                         cmd_set_popover(false)
                       } else {
-                        st.popover_tab.set(1)
+                        st.popover_tab.set(2)
                         st.popover_open.set(true)
                         cmd_set_popover(true)
                       }
@@ -2575,9 +2886,23 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                       shown_by=>{
                         st.sub_enabled.get() &&
                           parse_sub_tracks(st.sub_tracks_raw.get()).length() > 0 &&
-                          !(st.popover_open.get() && st.popover_tab.get() == 1)
+                          !(st.popover_open.get() && st.popover_tab.get() == 2)
                       }
                     />
+                  }} />
+                  <ui::Box ref_view={fn(cib : view::View) -> Unit {
+                    mount_icon_btn(cib, ic_cinema, fn() { st.popover_open.get() && st.popover_tab.get() == 1 }, fn() {
+                      let open_now = st.popover_open.untracked()
+                      let tab_now = st.popover_tab.untracked()
+                      if open_now && tab_now == 1 {
+                        st.popover_open.set(false)
+                        cmd_set_popover(false)
+                      } else {
+                        st.popover_tab.set(1)
+                        st.popover_open.set(true)
+                        cmd_set_popover(true)
+                      }
+                    })
                   }} />
                   <ui::Box ref_view={fn(sb : view::View) -> Unit {
                     mount_icon_btn(sb, ic_sliders, fn() { st.popover_open.get() && st.popover_tab.get() == 0 }, fn() {

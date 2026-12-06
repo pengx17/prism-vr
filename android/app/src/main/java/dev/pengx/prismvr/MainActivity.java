@@ -16,6 +16,8 @@ import android.view.Surface;
 import android.view.WindowManager;
 
 import java.io.File;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -71,7 +73,16 @@ public class MainActivity extends Activity {
             String stutterPill,
             String connInfo,
             String subTracksRaw,
-            String subJobMsg
+            String subJobMsg,
+            String scrubBaseUrl,
+            String updateInfoRaw
+    );
+    private native void nativeSetVisionConfig(
+            int envMode,
+            float immersion,
+            boolean cinemaCurved,
+            int seatPreset,
+            boolean softEdge
     );
     private native void nativeSetSubtitleConfig(
             boolean enabled,
@@ -100,6 +111,7 @@ public class MainActivity extends Activity {
     private final ExecutorService localPool = Executors.newSingleThreadExecutor();
     private SubtitleManager subManager;
     private SubtitleRenderer subRenderer;
+    private AppUpdater appUpdater;
     private NetworkSourceManager netSources;
     private DefaultHttpDataSource.Factory httpDataSourceFactory;
     private LocalMediaScanner localScanner;
@@ -138,6 +150,11 @@ public class MainActivity extends Activity {
     private String cachedEntriesText = "";
     private String cachedRecentText = "";
     private boolean listCacheDirty = true;
+    private final String[] lastPushedText = new String[17];
+    private boolean lastPushedOnline = false;
+    private int lastPushedConnState = -1;
+    private int lastPushedViewMode = -1;
+    private int lastPushedHzMode = -1;
     private final Runnable localThumbRefresh = () -> refreshLocalVideos(
             LocalMediaScanner.LOCAL_ROOT_ID.equals(curRoot) || ALL_ROOT_ID.equals(curRoot));
 
@@ -162,6 +179,11 @@ public class MainActivity extends Activity {
     private float curSubOffsetSec = 0.0f;
     private int curSubStyle = SubtitleRenderer.STYLE_CLEAN;
     private int curSubFollow = 1;
+    private int curEnvMode = 0;
+    private float curImmersion = 0.78f;
+    private boolean curCinemaCurved = true;
+    private int curSeatPreset = 2;
+    private boolean curSoftEdge = false;
     private String lastRenderedSubKey = "";
     private int lastSubPartIdx = -1;
     private long lastSubPollMs = 0L;
@@ -221,6 +243,13 @@ public class MainActivity extends Activity {
         curSubOffsetSec = uiPrefs.getFloat("sub_offset_sec", 0.0f);
         curSubStyle = Math.max(0, Math.min(2, uiPrefs.getInt("sub_style", SubtitleRenderer.STYLE_CLEAN)));
         curSubFollow = uiPrefs.getInt("sub_follow", 1) != 0 ? 1 : 0;
+        curEnvMode = Math.max(0, Math.min(2, uiPrefs.getInt("env_mode", 0)));
+        curImmersion = Math.max(0.0f, Math.min(1.0f, uiPrefs.getFloat("immersion", 0.78f)));
+        curCinemaCurved = uiPrefs.getBoolean("cinema_curved", true);
+        curSeatPreset = Math.max(0, Math.min(3, uiPrefs.getInt("seat_preset", 2)));
+        curSoftEdge = uiPrefs.getBoolean("soft_edge", false);
+        PrismImages.setContext(getApplicationContext());
+        appUpdater = new AppUpdater(this, () -> mainHandler.post(this::pushAllUiState));
         subRenderer = new SubtitleRenderer();
         subManager = new SubtitleManager(api, () -> mainHandler.post(() -> {
             pushSubtitleConfig();
@@ -331,9 +360,11 @@ public class MainActivity extends Activity {
         nativeStart(this);
         nativeSetHzMode(curHzMode);
         pushPlaybackConfig();
+        pushVisionConfig();
         pushSubtitleConfig();
         refreshLocalVideos(false);
         connectServer(false);
+        if (appUpdater != null) appUpdater.checkAsync();
         netSources.discoverDlna(() -> mainHandler.post(() -> {
             rebuildRoots();
             pushAllUiState();
@@ -539,6 +570,7 @@ public class MainActivity extends Activity {
         }
         api.shutdown();
         if (localScanner != null) localScanner.shutdown();
+        if (appUpdater != null) appUpdater.shutdown();
         localPool.shutdownNow();
         super.onDestroy();
     }
@@ -632,8 +664,10 @@ public class MainActivity extends Activity {
             }
         } else if (kind == 6) {
             curDistance = (float) b;
+            curSeatPreset = inferSeatPreset(curDistance);
             saveUiPrefs();
             pushPlaybackConfig();
+            pushVisionConfig();
             pushAllUiState();
         } else if (kind == 7) {
             curPitch = (float) b;
@@ -740,6 +774,38 @@ public class MainActivity extends Activity {
             curSubFollow = (a != 0) ? 1 : 0;
             saveUiPrefs();
             pushSubtitleConfig();
+        } else if (kind == 32) {
+            curEnvMode = Math.max(0, Math.min(2, a));
+            saveUiPrefs();
+            pushVisionConfig();
+            pushAllUiState();
+        } else if (kind == 33) {
+            curImmersion = (float) Math.max(0.0, Math.min(1.0, b));
+            saveUiPrefs();
+            pushVisionConfig();
+        } else if (kind == 34) {
+            curCinemaCurved = (a != 0);
+            saveUiPrefs();
+            pushVisionConfig();
+            pushAllUiState();
+        } else if (kind == 35) {
+            curSeatPreset = Math.max(0, Math.min(3, a));
+            if (curSeatPreset == 1) curDistance = 1.75f;
+            else if (curSeatPreset == 2) curDistance = 2.40f;
+            else if (curSeatPreset == 3) curDistance = 3.35f;
+            saveUiPrefs();
+            pushPlaybackConfig();
+            pushVisionConfig();
+            pushAllUiState();
+        } else if (kind == 36) {
+            curSoftEdge = (a != 0);
+            saveUiPrefs();
+            pushVisionConfig();
+            pushAllUiState();
+        } else if (kind == 37) {
+            if (appUpdater != null) appUpdater.checkAsync();
+        } else if (kind == 38) {
+            if (appUpdater != null) appUpdater.downloadAndInstallAsync();
         }
     }
 
@@ -828,7 +894,44 @@ public class MainActivity extends Activity {
                 .putFloat("sub_offset_sec", curSubOffsetSec)
                 .putInt("sub_style", curSubStyle)
                 .putInt("sub_follow", curSubFollow)
+                .putInt("env_mode", curEnvMode)
+                .putFloat("immersion", curImmersion)
+                .putBoolean("cinema_curved", curCinemaCurved)
+                .putInt("seat_preset", curSeatPreset)
+                .putBoolean("soft_edge", curSoftEdge)
                 .apply();
+    }
+
+    private static int inferSeatPreset(float d) {
+        if (Math.abs(d - 1.75f) < 0.08f) return 1;
+        if (Math.abs(d - 2.40f) < 0.08f) return 2;
+        if (Math.abs(d - 3.35f) < 0.08f) return 3;
+        return 0;
+    }
+
+    private void pushVisionConfig() {
+        nativeSetVisionConfig(curEnvMode, curImmersion, curCinemaCurved, curSeatPreset, curSoftEdge);
+    }
+
+    private String buildScrubBaseUrl() {
+        if (!inPlayer || activeEntry == null) return "";
+        if (LocalMediaScanner.LOCAL_ROOT_ID.equals(activeEntry.rootId)) {
+            if (activeEntry.mediaUrl != null && !activeEntry.mediaUrl.isEmpty()) {
+                return "local_scrub://" + activeEntry.mediaUrl + "|t=";
+            }
+            return "";
+        }
+        if (netSources != null && netSources.isNetworkRoot(activeEntry.rootId)) {
+            return "";
+        }
+        if (!pcServerOnline) return "";
+        try {
+            String r = URLEncoder.encode(activeEntry.rootId != null ? activeEntry.rootId : "", StandardCharsets.UTF_8.name());
+            String p = URLEncoder.encode(getCurrentPartRelPath(), StandardCharsets.UTF_8.name());
+            return api.resolveUrl("/api/scrub?root=" + r + "&path=" + p + "&t=");
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private void rebuildRoots() {
@@ -1164,9 +1267,13 @@ public class MainActivity extends Activity {
 
         player.prepare();
         player.setPlayWhenReady(true);
+        if ("spatial_mvhevc".equals(e.projection) || (curProj == 0 && curStereo != 0)) {
+            curSoftEdge = true;
+        }
         clearSubtitleDisplay();
         loadSubtitlesForCurrentPart();
         pushPlaybackConfig();
+        pushVisionConfig();
         pushSubtitleConfig();
         pushRuntimeSnapshot();
         pushAllUiState();
@@ -1351,25 +1458,65 @@ public class MainActivity extends Activity {
                 + dlnaTotal;
         String subTracksRaw = subManager != null ? subManager.serializeTracks() : "";
         String subJobMsg = subManager != null ? subManager.getJobMessage() : "";
+        String scrubBaseUrl = buildScrubBaseUrl();
+        String updateInfoRaw = appUpdater != null ? appUpdater.serialize() : "";
+        String[] next = new String[]{
+                null,
+                statusMsg != null ? statusMsg : "",
+                cachedRootsText != null ? cachedRootsText : "",
+                curRoot != null ? curRoot : "",
+                curPath != null ? curPath : "",
+                nowTitle != null ? nowTitle : "",
+                cachedEntriesText != null ? cachedEntriesText : "",
+                cachedRecentText != null ? cachedRecentText : "",
+                partLabel != null ? partLabel : "",
+                diagLine != null ? diagLine : "",
+                st.shortBadge != null ? st.shortBadge : "",
+                st.pillText != null ? st.pillText : "",
+                connInfo != null ? connInfo : "",
+                subTracksRaw != null ? subTracksRaw : "",
+                subJobMsg != null ? subJobMsg : "",
+                scrubBaseUrl != null ? scrubBaseUrl : "",
+                updateInfoRaw != null ? updateInfoRaw : ""
+        };
+        boolean anyChanged = (viewOnline != lastPushedOnline)
+                || (pcConnState != lastPushedConnState)
+                || (curViewMode != lastPushedViewMode)
+                || (curHzMode != lastPushedHzMode);
+        String[] delta = new String[17];
+        for (int i = 1; i <= 16; i++) {
+            if (!next[i].equals(lastPushedText[i])) {
+                delta[i] = next[i];
+                lastPushedText[i] = next[i];
+                anyChanged = true;
+            }
+        }
+        if (!anyChanged) return;
+        lastPushedOnline = viewOnline;
+        lastPushedConnState = pcConnState;
+        lastPushedViewMode = curViewMode;
+        lastPushedHzMode = curHzMode;
         nativePushUiState(
                 viewOnline,
                 pcConnState,
                 curViewMode,
                 curHzMode,
-                statusMsg,
-                cachedRootsText,
-                curRoot,
-                curPath,
-                nowTitle,
-                cachedEntriesText,
-                cachedRecentText,
-                partLabel,
-                diagLine,
-                st.shortBadge,
-                st.pillText,
-                connInfo,
-                subTracksRaw,
-                subJobMsg
+                delta[1],
+                delta[2],
+                delta[3],
+                delta[4],
+                delta[5],
+                delta[6],
+                delta[7],
+                delta[8],
+                delta[9],
+                delta[10],
+                delta[11],
+                delta[12],
+                delta[13],
+                delta[14],
+                delta[15],
+                delta[16]
         );
     }
 
@@ -1416,7 +1563,7 @@ public class MainActivity extends Activity {
                     .append(e.height).append('\t')
                     .append(ps[0]).append('\t')
                     .append(ps[1]).append('\t')
-                    .append(badgeFor(e.isDir, ps[0], ps[1])).append('\t')
+                    .append(badgeFor(e.isDir, ps[0], ps[1], e.projection)).append('\t')
                     .append(e.isDir ? e.videoCount : e.parts).append('\t')
                     .append(cleanField(e.rootId)).append('\t')
                     .append(e.hasSub ? "1" : "0").append('\n');
@@ -1437,9 +1584,10 @@ public class MainActivity extends Activity {
         return String.format(Locale.US, "%.0f MB", mb);
     }
 
-    private String badgeFor(boolean isDir, int proj, int stereo) {
+    private String badgeFor(boolean isDir, int proj, int stereo, String rawProj) {
         boolean en = isEnglishUi();
         if (isDir) return en ? "Folder" : "文件夹";
+        if ("spatial_mvhevc".equals(rawProj)) return en ? "Spatial 3D" : "空间视频";
         if (proj == 1 && stereo == 1) return "VR180 SBS";
         if (proj == 1 && stereo == 2) return "VR180 TB";
         if (proj == 1) return "VR180";
@@ -1459,6 +1607,7 @@ public class MainActivity extends Activity {
             case "vr360_mono": return new int[]{2, 0};
             case "flat_sbs": return new int[]{0, 1};
             case "flat_ou": return new int[]{0, 2};
+            case "spatial_mvhevc": return new int[]{0, 1};
             default:
                 if (w >= 3840 && h > 0) {
                     double ar = (double) w / (double) h;

@@ -466,20 +466,20 @@ footer { margin-top: 160px; border-top: 1px solid var(--line); }
 
   <main>
     <section class="hero">
-      <p class="eyebrow"><b>Meta Quest 3</b> · 3S · Pro · 2 &nbsp;—&nbsp; v0.3.2</p>
+      <p class="eyebrow"><b>Meta Quest 3</b> · 3S · Pro · 2 &nbsp;—&nbsp; v0.4.0</p>
       <h1>
         <span data-l="zh"><span class="nw">Quest 3 上的</span> <span class="nw">8K 私人影院</span></span>
         <span data-l="en"><span class="nw">A private 8K cinema</span> <span class="nw">for Meta Quest 3</span></span>
       </h1>
       <p class="lede">
-        <span data-l="zh">原生 OpenXR 播放器。VR180、360°、3D 与 2D 影片硬解直出，<br class="dbr">电脑本地 AI 离线生成双语曲面字幕，NAS 里的片子直接播放。开源，免费。</span>
-        <span data-l="en">A native OpenXR player. VR180, 360°, 3D and 2D films go straight from the hardware decoder to your eyes, subtitles sit on a curved layer with bilingual captions generated offline on your own PC, and your NAS plays directly. Open source and free.</span>
+        <span data-l="zh">原生 OpenXR 播放器。VR180、360°、空间视频与弧形巨幕硬解直出，支持裸手操控与智能透视暗化，<br class="dbr">电脑本地 AI 离线生成双语曲面字幕，NAS 直连播放，两端内置一键自动更新。开源，免费。</span>
+        <span data-l="en">A native OpenXR player. VR180, 360°, MV-HEVC Spatial Video and a curved cinema screen with bare-hand tracking and smart passthrough dimming, offline AI bilingual subtitles on your PC, direct NAS playback, and built-in auto-updates. Open source and free.</span>
       </p>
       <div class="actions">
         <a class="btn" href="/dl/PrismVR-Quest3.apk" download>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
           <span data-l="zh">下载 Quest 3 版</span><span data-l="en">Download for Quest 3</span>
-          <span class="meta">APK · 33.7 MB</span>
+          <span class="meta">APK · 6.5 MB</span>
         </a>
         <a class="link" href="#install"><span data-l="zh">安装说明</span><span data-l="en">How to install</span> <span aria-hidden="true">↓</span></a>
       </div>
@@ -488,14 +488,14 @@ footer { margin-top: 160px; border-top: 1px solid var(--line); }
     <div class="theatre auto" id="theatre">
       <div class="glow" aria-hidden="true">
         <img class="on" src="img/library.webp" alt="">
+        <img src="img/cinema_popover.webp" alt="" loading="lazy">
         <img src="img/subtitles_popover.webp" alt="" loading="lazy">
-        <img src="img/settings.webp" alt="" loading="lazy">
         <img src="img/pc_dashboard.webp" alt="" loading="lazy">
       </div>
       <div class="screen">
         <img class="on" src="img/library.webp" width="1920" height="1200" alt="PrismVR library on Quest 3">
+        <img src="img/cinema_popover.webp" width="1920" height="1200" alt="Cinema, curved screen and passthrough dimming panel" loading="lazy">
         <img src="img/subtitles_popover.webp" width="1920" height="1200" alt="Subtitle panel during playback" loading="lazy">
-        <img src="img/settings.webp" width="1920" height="1200" alt="Settings and PC connection" loading="lazy">
         <img src="img/pc_dashboard.webp" width="2040" height="1275" alt="Windows PC media server dashboard" loading="lazy">
       </div>
       <div class="chapters" role="tablist">
@@ -504,16 +504,16 @@ footer { margin-top: 160px; border-top: 1px solid var(--line); }
           <span class="d"><span data-l="zh">按来源浏览，VR180 与 2D·3D 一键筛选。</span><span data-l="en">Browse by source, filter VR180 or 2D·3D.</span></span>
         </button>
         <button class="chapter" role="tab" aria-selected="false" type="button"><i class="bar"></i>
+          <span class="t"><span data-l="zh">影院与透视</span><span data-l="en">Cinema &amp; Room</span></span>
+          <span class="d"><span data-l="zh">智能透视暗化、弧形巨幕选座、裸手操控。</span><span data-l="en">Passthrough dimming, curved cinema seats, hand tracking.</span></span>
+        </button>
+        <button class="chapter" role="tab" aria-selected="false" type="button"><i class="bar"></i>
           <span class="t"><span data-l="zh">字幕</span><span data-l="en">Subtitles</span></span>
           <span class="d"><span data-l="zh">AI 双语轨道，样式、位置、深度随调。</span><span data-l="en">AI bilingual tracks; style, position, depth.</span></span>
         </button>
         <button class="chapter" role="tab" aria-selected="false" type="button"><i class="bar"></i>
-          <span class="t"><span data-l="zh">设置</span><span data-l="en">Settings</span></span>
-          <span class="d"><span data-l="zh">自动连上电脑，刷新率与语言。</span><span data-l="en">Auto-connects to your PC; refresh rate, language.</span></span>
-        </button>
-        <button class="chapter" role="tab" aria-selected="false" type="button"><i class="bar"></i>
           <span class="t"><span data-l="zh">电脑服务端</span><span data-l="en">PC server</span></span>
-          <span class="d"><span data-l="zh">管理片库目录、NAS 与 AI 字幕队列。</span><span data-l="en">Folders, NAS sources and the AI subtitle queue.</span></span>
+          <span class="d"><span data-l="zh">管理片库目录、NAS、AI 字幕与一键更新。</span><span data-l="en">Folders, NAS sources, AI queue and auto-update.</span></span>
         </button>
       </div>
     </div>
@@ -593,9 +593,9 @@ footer { margin-top: 160px; border-top: 1px solid var(--line); }
               <a class="btn" href="/dl/PrismVR-Quest3.apk" download>
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
                 <span class="fn">PrismVR-Quest3.apk</span>
-                <span class="meta">v0.3.2 · 33.7 MB</span>
+                <span class="meta">v0.4.0 · 6.5 MB</span>
               </a>
-              <div class="sum"><i class="msz">v0.3.2 · 33.7 MB ·</i><span title="49dde104e1ab98d24487b2746cf2d3a0da7e44eb4a9e9a057ec6ca5933b26b82">SHA-256 49dde104e1ab98d24487b2746cf2d3a0da7e44eb4a9e9a057ec6ca5933b26b82</span><button class="copy-mini" type="button" data-copy="49dde104e1ab98d24487b2746cf2d3a0da7e44eb4a9e9a057ec6ca5933b26b82"><span data-l="zh">复制</span><span data-l="en">Copy</span></button></div>
+              <div class="sum"><i class="msz">v0.4.0 · 6.5 MB ·</i><span title="16679eeec9db8721f137700c247101dc2a587c57f289e5dcd22715759ec99811">SHA-256 16679eeec9db8721f137700c247101dc2a587c57f289e5dcd22715759ec99811</span><button class="copy-mini" type="button" data-copy="16679eeec9db8721f137700c247101dc2a587c57f289e5dcd22715759ec99811"><span data-l="zh">复制</span><span data-l="en">Copy</span></button></div>
             </div>
           </li>
           <li>
@@ -650,9 +650,9 @@ footer { margin-top: 160px; border-top: 1px solid var(--line); }
               <a class="btn" href="/dl/prism-server-windows-x64.exe" download>
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
                 <span class="fn">prism-server-windows-x64.exe</span>
-                <span class="meta">8.3 MB</span>
+                <span class="meta">8.4 MB</span>
               </a>
-              <div class="sum"><i class="msz">v0.3.2 · 8.3 MB ·</i><span title="2e602081f4995588722aa9685f4f428eebd78bee683b6beedb61152955e40980">SHA-256 2e602081f4995588722aa9685f4f428eebd78bee683b6beedb61152955e40980</span><button class="copy-mini" type="button" data-copy="2e602081f4995588722aa9685f4f428eebd78bee683b6beedb61152955e40980"><span data-l="zh">复制</span><span data-l="en">Copy</span></button></div>
+              <div class="sum"><i class="msz">v0.4.0 · 8.4 MB ·</i><span title="5fdbcb9a0d5599d36a1fc261ca0ddbc582c77b0ff40acf89762dc5a7884e6065">SHA-256 5fdbcb9a0d5599d36a1fc261ca0ddbc582c77b0ff40acf89762dc5a7884e6065</span><button class="copy-mini" type="button" data-copy="5fdbcb9a0d5599d36a1fc261ca0ddbc582c77b0ff40acf89762dc5a7884e6065"><span data-l="zh">复制</span><span data-l="en">Copy</span></button></div>
             </div>
           </li>
           <li>

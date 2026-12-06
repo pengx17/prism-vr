@@ -55,6 +55,7 @@ type AdminStatus struct {
 	Client             AdminClientInfo      `json:"client"`
 	Logs               []LogEntry           `json:"logs"`
 	Subtitles          SubtitleEngineStatus `json:"subtitles"`
+	Update             UpdateStatus         `json:"update"`
 }
 
 func (s *Server) buildAdminStatus() AdminStatus {
@@ -66,7 +67,7 @@ func (s *Server) buildAdminStatus() AdminStatus {
 		exists := err == nil && fi.IsDir()
 		vc := 0
 		if exists {
-			vc = s.countVideosRecursive(r.Dir)
+			vc = s.cachedCountVideosRecursive(r.Dir)
 		}
 		total += vc
 		adminRoots[i] = AdminRootInfo{
@@ -125,6 +126,13 @@ func (s *Server) buildAdminStatus() AdminStatus {
 		}
 	}
 
+	var updStatus UpdateStatus
+	if s.updater != nil {
+		updStatus = s.updater.status()
+	} else {
+		updStatus = UpdateStatus{CurrentVersion: ServerVersion, State: "idle"}
+	}
+
 	return AdminStatus{
 		HostName:           s.getHostName(),
 		Port:               s.port,
@@ -141,6 +149,7 @@ func (s *Server) buildAdminStatus() AdminStatus {
 		Client:             cInfo,
 		Logs:               s.snapshotLogs(),
 		Subtitles:          subStatus,
+		Update:             updStatus,
 	}
 }
 
@@ -293,6 +302,7 @@ func (s *Server) handleAdminRescan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return
 	}
+	s.invalidateDirCountCache()
 	s.addLog("手动触发媒体库元信息扫描")
 	go s.prewarmRoots()
 	w.Header().Set("Content-Type", "application/json")
