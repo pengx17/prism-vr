@@ -168,7 +168,7 @@ func TestTranslateBatchRefusalFallback(t *testing.T) {
 		{StartMs: 1000, EndMs: 2000, Text: "秘密のセリフ"},
 		{StartMs: 2000, EndMs: 3000, Text: "おやすみ"},
 	}
-	res := sm.translateCuesOpenAI(context.Background(), mockLLM.URL+"/v1", "", "test", "ja", "zh-CN", cues)
+	res := sm.translateCuesOpenAI(context.Background(), mockLLM.URL+"/v1", "", "test", "ja", "zh-CN", cues, nil)
 	if res[0] != "你好吗" || res[1] != "秘密のセリフ" || res[2] != "晚安" {
 		t.Fatalf("unexpected translation fallback result: %+v", res)
 	}

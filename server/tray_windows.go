@@ -11,8 +11,10 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -60,8 +62,18 @@ var (
 	modShell32  = syscall.NewLazyDLL("shell32.dll")
 	modAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
 
-	procGetModuleHandleW         = modKernel32.NewProc("GetModuleHandleW")
-	procGetUserDefaultUILanguage = modKernel32.NewProc("GetUserDefaultUILanguage")
+	procGetModuleHandleW             = modKernel32.NewProc("GetModuleHandleW")
+	procGetUserDefaultUILanguage     = modKernel32.NewProc("GetUserDefaultUILanguage")
+	procCreateJobObjectW             = modKernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObject      = modKernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObject     = modKernel32.NewProc("AssignProcessToJobObject")
+	procOpenProcess                  = modKernel32.NewProc("OpenProcess")
+	procTerminateProcess             = modKernel32.NewProc("TerminateProcess")
+	procCloseHandle                  = modKernel32.NewProc("CloseHandle")
+	procCreateToolhelp32Snapshot     = modKernel32.NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW              = modKernel32.NewProc("Process32FirstW")
+	procProcess32NextW               = modKernel32.NewProc("Process32NextW")
+	procQueryFullProcessImageNameW   = modKernel32.NewProc("QueryFullProcessImageNameW")
 	procRegisterClassExW         = modUser32.NewProc("RegisterClassExW")
 	procCreateWindowExW          = modUser32.NewProc("CreateWindowExW")
 	procDefWindowProcW           = modUser32.NewProc("DefWindowProcW")
@@ -140,6 +152,112 @@ func hideCmdWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: 0x08000000,
+	}
+}
+
+type jobObjectBasicLimitInfo struct {
+	PerProcessUserTimeLimit int64
+	PerJobUserTimeLimit     int64
+	LimitFlags              uint32
+	_                       uint32
+	MinimumWorkingSetSize   uintptr
+	MaximumWorkingSetSize   uintptr
+	ActiveProcessLimit      uint32
+	_                       uint32
+	Affinity                uintptr
+	PriorityClass           uint32
+	SchedulingClass         uint32
+}
+
+type jobObjectExtendedLimitInfo struct {
+	BasicLimitInformation jobObjectBasicLimitInfo
+	IoInfo                [6]uint64
+	ProcessMemoryLimit    uintptr
+	JobMemoryLimit        uintptr
+	PeakProcessMemoryUsed uintptr
+	PeakJobMemoryUsed     uintptr
+}
+
+var (
+	childJobOnce sync.Once
+	childJobH    uintptr
+)
+
+func attachChildToKillJob(pid int) {
+	if pid <= 0 {
+		return
+	}
+	childJobOnce.Do(func() {
+		h, _, _ := procCreateJobObjectW.Call(0, 0)
+		if h == 0 {
+			return
+		}
+		var info jobObjectExtendedLimitInfo
+		info.BasicLimitInformation.LimitFlags = 0x00002000
+		ok, _, _ := procSetInformationJobObject.Call(h, 9, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info))
+		if ok == 0 {
+			_, _, _ = procCloseHandle.Call(h)
+			return
+		}
+		childJobH = h
+	})
+	if childJobH == 0 {
+		return
+	}
+	const processSetQuota = 0x0100
+	const processTerminate = 0x0001
+	ph, _, _ := procOpenProcess.Call(processSetQuota|processTerminate, 0, uintptr(pid))
+	if ph == 0 {
+		return
+	}
+	defer procCloseHandle.Call(ph)
+	_, _, _ = procAssignProcessToJobObject.Call(childJobH, ph)
+}
+
+type processEntry32W struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+func cleanupOrphanLlamaServers(dataDir string) {
+	wantExe := strings.ToLower(filepath.Clean(filepath.Join(dataDir, "engines", "llama-cpp", "llama-server.exe")))
+	snap, _, _ := procCreateToolhelp32Snapshot.Call(0x00000002, 0)
+	if snap == 0 || snap == ^uintptr(0) {
+		return
+	}
+	defer procCloseHandle.Call(snap)
+
+	var pe processEntry32W
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	r, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&pe)))
+	for r != 0 {
+		name := strings.ToLower(syscall.UTF16ToString(pe.ExeFile[:]))
+		if name == "llama-server.exe" {
+			const access = 0x1000 | 0x0001
+			ph, _, _ := procOpenProcess.Call(access, 0, uintptr(pe.ProcessID))
+			if ph != 0 {
+				var buf [1024]uint16
+				sz := uint32(len(buf))
+				ok, _, _ := procQueryFullProcessImageNameW.Call(ph, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&sz)))
+				if ok != 0 {
+					exe := strings.ToLower(filepath.Clean(syscall.UTF16ToString(buf[:sz])))
+					if exe == wantExe {
+						_, _, _ = procTerminateProcess.Call(ph, 1)
+					}
+				}
+				_, _, _ = procCloseHandle.Call(ph)
+			}
+		}
+		pe.Size = uint32(unsafe.Sizeof(pe))
+		r, _, _ = procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&pe)))
 	}
 }
 

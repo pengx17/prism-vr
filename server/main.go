@@ -1333,6 +1333,7 @@ func main() {
 		scrubCache: newScrubLRU(128),
 	}
 	cleanupOldBinary()
+	cleanupOrphanLlamaServers(dataDir)
 	srv.subs = newSubtitleManager(srv)
 	srv.updater = newUpdater(srv)
 	srv.loadOrInitConfig(*name)

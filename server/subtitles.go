@@ -1303,7 +1303,19 @@ func (sm *SubtitleManager) runGenerateCore(
 				}
 			}
 			if canTranslate && endpointURL != "" {
-				trTexts := sm.translateCuesOpenAI(ctx, endpointURL, apiKey, modelName, cfg.SourceLang, cfg.TargetLang, chunkCues)
+				if onProgress != nil {
+					onProgress(basePct+int(75.0/float64(len(chunks))), "translating", fmt.Sprintf("AI 翻译第 %d/%d 段 (0/%d 句)...", ci+1, len(chunks), len(chunkCues)))
+				}
+				trTexts := sm.translateCuesOpenAI(ctx, endpointURL, apiKey, modelName, cfg.SourceLang, cfg.TargetLang, chunkCues, func(done, total int) {
+					if onProgress != nil {
+						frac := 0.0
+						if total > 0 {
+							frac = float64(done) / float64(total)
+						}
+						pct := basePct + int((70.0+22.0*frac)/float64(len(chunks)))
+						onProgress(pct, "translating", fmt.Sprintf("AI 翻译第 %d/%d 段 (%d/%d 句)...", ci+1, len(chunks), done, total))
+					}
+				})
 				for i, c := range chunkCues {
 					tr := trTexts[i]
 					if strings.TrimSpace(tr) == "" {
@@ -1605,7 +1617,9 @@ func startEphemeralLlama(parent context.Context, binPath, modelPath string) (*ep
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
 		"-ngl", "99",
-		"-c", "4096",
+		"-np", "1",
+		"-c", "3072",
+		"-fa", "on",
 		"--no-webui",
 	)
 	cmd.Dir = filepath.Dir(binPath)
@@ -1613,6 +1627,9 @@ func startEphemeralLlama(parent context.Context, binPath, modelPath string) (*ep
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return nil, err
+	}
+	if cmd.Process != nil {
+		attachChildToKillJob(cmd.Process.Pid)
 	}
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d/v1", port)
@@ -1668,7 +1685,7 @@ func isRefusalText(s string) bool {
 	return false
 }
 
-func (sm *SubtitleManager) translateCuesOpenAI(ctx context.Context, baseURL, apiKey, model, srcLang, targetLang string, cues []SubCue) []string {
+func (sm *SubtitleManager) translateCuesOpenAI(ctx context.Context, baseURL, apiKey, model, srcLang, targetLang string, cues []SubCue, onBatch func(done, total int)) []string {
 	out := make([]string, len(cues))
 	for i := range cues {
 		out[i] = cues[i].Text
@@ -1691,6 +1708,9 @@ func (sm *SubtitleManager) translateCuesOpenAI(ctx context.Context, baseURL, api
 			ctxLines = append(ctxLines, fmt.Sprintf("- %s => %s", cues[k].Text, out[k]))
 		}
 		sm.translateBatchWithRetry(ctx, baseURL, apiKey, model, srcLang, targetLang, cues[start:end], ctxLines, out[start:end])
+		if onBatch != nil {
+			onBatch(end, len(cues))
+		}
 	}
 	return out
 }
@@ -1731,9 +1751,17 @@ func (sm *SubtitleManager) callTranslateChat(ctx context.Context, baseURL, apiKe
 		fmt.Fprintf(&userBuf, "[%d] %s\n", i+1, strings.ReplaceAll(c.Text, "\n", " "))
 	}
 
+	maxTokens := len(batch) * 80
+	if maxTokens < 512 {
+		maxTokens = 512
+	}
+	if maxTokens > 2048 {
+		maxTokens = 2048
+	}
 	payload := map[string]any{
 		"model":       model,
 		"temperature": 0.2,
+		"max_tokens":  maxTokens,
 		"messages": []map[string]string{
 			{
 				"role":    "system",
