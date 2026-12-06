@@ -1,3 +1,5 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
 -keep class dev.pengx.prismvr.MainActivity {
     native <methods>;
     public void onVideoSurfaceCreated(android.view.Surface);
@@ -22,7 +24,11 @@
 -dontwarn androidx.media3.**
 
 -keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
+-keep class org.bouncycastle.jce.provider.** { *; }
+-keep class org.bouncycastle.crypto.** { *; }
 -dontwarn com.hierynomus.**
+-dontwarn net.engio.mbassy.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.slf4j.**
 -dontwarn javax.security.**
