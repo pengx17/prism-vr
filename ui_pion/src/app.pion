@@ -17,14 +17,15 @@ let c_fill_08 : Int64 = 0xFFFFFF14L
 let c_fill_12 : Int64 = 0xFFFFFF1FL
 let c_fill_16 : Int64 = 0xFFFFFF29L
 let c_fill_22 : Int64 = 0xFFFFFF38L
-let c_border_soft : Int64 = 0xFFFFFF16L
-let c_border_mid : Int64 = 0xFFFFFF24L
-let c_border_hi : Int64 = 0xFFFFFF33L
-let c_panel_bg : Int64 = 0x12141CEEL
-let c_sidebar_bg : Int64 = 0x0D0F16F5L
-let c_hud_bg : Int64 = 0x12151EE6L
-let c_pop_bg : Int64 = 0x12151EEEL
-let c_pill_bg : Int64 = 0x0B0D14F2L
+let c_border_soft : Int64 = 0xFFFFFF18L
+let c_border_mid : Int64 = 0xFFFFFF2EL
+let c_border_hi : Int64 = 0xFFFFFF42L
+let c_top_rim : Int64 = 0xFFFFFF3AL
+let c_panel_bg : Int64 = 0x1A1D26E2L
+let c_sidebar_bg : Int64 = 0x191C25E8L
+let c_hud_bg : Int64 = 0x1C1F2AE4L
+let c_pop_bg : Int64 = 0x1C1F2AEBL
+let c_pill_bg : Int64 = 0x141722F2L
 let c_track : Int64 = 0xFFFFFF30L
 let c_track_fill : Int64 = 0xFFFFFFF5L
 let c_on_white : Int64 = 0xFFFFFFF2L
@@ -377,28 +378,59 @@ fn attach_pill_feel(
   }
 }
 
+fn mount_top_rim(parent : view::View, w : Double, inset : Double) -> Unit {
+  let _ = parent.box(fn(r : view::View) -> Unit {
+    let _ = r
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .offset(view::Live::Is((inset, 0.5)))
+      .width(view::Live::Is(Some(w - inset * 2.0)))
+      .height(view::Live::Is(Some(1.0)))
+      .radius(view::Live::Is(0.5))
+      .ground(view::Live::Is(c_top_rim))
+  })
+}
+
 fn mount_icon_btn(
   parent : view::View,
   paths : Array[String],
   active : () -> Bool,
   press : () -> Unit,
 ) -> Unit {
-  let _ = lg::liquid_icon_button_node(
-    parent,
-    fn() { "Action" },
-    fn(iv : view::View, ink : () -> Int64) -> Unit {
+  <ui::Box
+    in={parent}
+    width={44.0}
+    height={44.0}
+    radius={22.0}
+    center
+    on_press=>{ press() }
+    ref_view={fn(v : view::View) -> Unit {
+      let _ = motion::press_feel(v, hovers=false, sink_px=1.6, sink_most=0.04, size=(44.0, 44.0))
+      let hov = hover_eased(v, 110.0)
+      let act = state_eased(v, active, motion::tween(160.0, ease=.Out))
+      let _ = v
+        .scale(view::Live::By(fn() { 1.0 + 0.06 * hov.shown(v) }))
+        .ground(view::Live::By(fn() {
+          let h = hov.shown(v)
+          let a = act.shown(v)
+          let base = mix_rgba(0x00000000L, 0xFFFFFF22L, h)
+          mix_rgba(base, c_on_white, a)
+        }))
+        .edge(view::Live::By(fn() {
+          let h = hov.shown(v)
+          let a = act.shown(v)
+          let bd = mix_rgba(0x00000000L, 0xFFFFFF30L, h)
+          (1.0, mix_rgba(bd, 0x00000000L, a))
+        }))
       let _ = kit::svg_icon_paths(
-        iv,
+        v,
         paths,
-        size=19.0,
+        size=20.0,
         stroke_width=1.75,
-        color=view::Live::By(ink),
+        color=view::Live::By(fn() { mix_rgba(c_ink, c_on_white_ink, act.shown(v)) }),
       )
-    },
-    press,
-    side=40.0,
-    active=active,
-  )
+    }}
+  />
 }
 
 fn mount_segmented_dyn(
@@ -721,11 +753,11 @@ fn render_sidebar_item(
   let tid = tab.id
   <ui::Row
     in={parent}
-    width={168.0}
+    width={160.0}
     height={38.0}
     pad_x={12.0}
     gap={9.0}
-    radius={11.0}
+    radius={19.0}
     align={.Middle}
     rigid
     on_press=>{
@@ -740,16 +772,16 @@ fn render_sidebar_item(
       cmd_list(tid, "")
     }
     ref_view={fn(row : view::View) -> Unit {
-      let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 38.0))
+      let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(160.0, 38.0))
       let hov = hover_eased(row, 110.0)
       let sel = state_eased(row, fn() { st.cur_root.get() == tid }, motion::tween(150.0, ease=.Out))
       let _ = row
         .ground(view::Live::By(fn() {
-          let base = mix_rgba(0x00000000L, c_fill_08, hov.shown(row))
-          mix_rgba(base, c_fill_16, sel.shown(row))
+          let base = mix_rgba(0x00000000L, c_fill_12, hov.shown(row))
+          mix_rgba(base, c_fill_22, sel.shown(row))
         }))
         .edge(view::Live::By(fn() {
-          (1.0, mix_rgba(0x00000000L, c_border_mid, sel.shown(row)))
+          (1.0, mix_rgba(0x00000000L, 0xFFFFFF28L, sel.shown(row)))
         }))
       <ui::Box
         in={row}
@@ -840,7 +872,7 @@ pub struct PrismState {
 }
 
 fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
-  let card_bg : Int64 = 0x171B26FFL
+  let card_bg : Int64 = 0x222633D8L
   let green_bg : Int64 = 0x34D39922L
   let green_bd : Int64 = 0x34D39955L
   let green_ink : Int64 = 0x9BF2CFFFL
@@ -848,7 +880,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
     let _ = col.padding(view::Live::Is((24.0, 20.0, 24.0, 44.0)))
   }}>
     <ui::Col
-      width={691.0}
+      width={690.0}
       pad={18.0}
       gap={14.0}
       radius={16.0}
@@ -1039,7 +1071,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
     </ui::Col>
 
     <ui::Col
-      width={691.0}
+      width={690.0}
       pad={18.0}
       gap={12.0}
       radius={16.0}
@@ -1210,7 +1242,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
     </ui::Col>
 
     <ui::Row
-      width={691.0}
+      width={690.0}
       pad={18.0}
       radius={16.0}
       bg={card_bg}
@@ -1434,35 +1466,36 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
         let _ = lib_wrap
           .alpha(view::Live::By(fn() { p() }))
           .scale(view::Live::By(fn() { 0.94 + 0.06 * p() }))
-      }}
-    >
-      <ui::Box
-        width={936.0}
-        height={576.0}
-        radius={28.0}
-        bg={c_panel_bg}
-        border_color={c_border_mid}
-        border_width={1.0}
-        clip
-        ref_view={fn(panel : view::View) -> Unit {
-          let _ = panel
-            .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
-            .shadow_outside(view::Live::Is(true))
 
-          let lib_scroll = view::Scroll::new()
-          let side_scroll = view::Scroll::new()
-          panel.reacts(fn() { (st.cur_root.get(), st.cur_path.get(), st.view_mode.get(), st.filter_mode.get()) }, at_start=false, fn(_t) {
-            lib_scroll.put(0.0)
-          })
+        let lib_scroll = view::Scroll::new()
+        let side_scroll = view::Scroll::new()
+        lib_wrap.reacts(fn() { (st.cur_root.get(), st.cur_path.get(), st.view_mode.get(), st.filter_mode.get()) }, at_start=false, fn(_t) {
+          lib_scroll.put(0.0)
+        })
 
-          <ui::Row in={panel} width={936.0} height={576.0} gap={0.0} rigid>
+        <ui::Col in={lib_wrap} width={936.0} height={572.0} gap={10.0} rigid>
+        <ui::Row width={936.0} height={556.0} gap={14.0} align={.Middle} rigid>
+          <ui::Box
+            width={184.0}
+            height={524.0}
+            radius={28.0}
+            bg={c_sidebar_bg}
+            border_color={c_border_mid}
+            border_width={1.0}
+            clip
+            ref_view={fn(orn : view::View) -> Unit {
+              let _ = orn
+                .shadow(view::Live::Is((12.0, 6.0, 0x0000005CL)))
+                .shadow_outside(view::Live::Is(true))
+              mount_top_rim(orn, 184.0, 26.0)
+            }}
+          >
             <ui::Col
-              width={196.0}
-              height={576.0}
-              bg={c_sidebar_bg}
+              width={184.0}
+              height={524.0}
               gap={4.0}
               ref_view={fn(sb : view::View) -> Unit {
-                let _ = sb.padding(view::Live::Is((14.0, 20.0, 14.0, 14.0)))
+                let _ = sb.padding(view::Live::Is((12.0, 16.0, 12.0, 12.0)))
               }}
             >
               <ui::Row height={30.0} pad_x={10.0} align={.Middle} gap={9.0} rigid>
@@ -1474,10 +1507,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     let _ = kit::svg_icon_paths(lv, ic_logo, size=20.0, stroke_width=1.7, color=view::Live::Is(c_ink))
                   }}
                 />
-                <ui::Text size={17.0} weight={700} color={c_ink} text="PrismVR" lines={1} />
+                <ui::Text size={16.5} weight={700} color={c_ink} text="PrismVR" lines={1} />
               </ui::Row>
 
-              <ui::Box height={8.0} />
+              <ui::Box height={6.0} />
 
               <ui::Col gap={4.0} ref_view={fn(top_nav : view::View) -> Unit {
                 top_nav.each_of(fn() {
@@ -1497,26 +1530,26 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 }, at_once=true)
               }} />
 
-              <ui::Box height={8.0} />
+              <ui::Box height={6.0} />
               <ui::Box height={1.0} bg={c_border_soft} />
-              <ui::Box height={8.0} />
+              <ui::Box height={6.0} />
 
               <ui::Row pad_x={10.0} height={18.0} align={.Middle} rigid>
-                <ui::Text size={11.0} weight={600} color={c_ink_45} text_by=>{tr(st.is_en.get(), "来源目录", "SOURCES")} lines={1} />
+                <ui::Text size={10.5} weight={600} color={c_ink_45} text_by=>{tr(st.is_en.get(), "来源目录", "SOURCES")} lines={1} />
               </ui::Row>
 
               <ui::Box
-                width={168.0}
-                height={248.0}
+                width={160.0}
+                height={208.0}
                 clip
                 ref_view={fn(src_wrap : view::View) -> Unit {
                   let _ = ui::scroll_box(
                     src_wrap,
                     scroll=side_scroll,
                     fn(src_content : view::View) -> Unit {
-                      <ui::Box in={src_content} width={168.0} height={1.0} bg={0x00000000L} />
+                      <ui::Box in={src_content} width={160.0} height={1.0} bg={0x00000000L} />
                       <ui::Show in={src_content} when={fn() { true }} at_once>
-                        <ui::Col width={168.0} gap={4.0} ref_view={fn(src_nav : view::View) -> Unit {
+                        <ui::Col width={160.0} gap={4.0} ref_view={fn(src_nav : view::View) -> Unit {
                           src_nav.each_of(fn() {
                             let all = parse_roots(st.roots_raw.get())
                             let out : Array[RootTab] = []
@@ -1544,11 +1577,11 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               <ui::Box height={4.0} />
 
               <ui::Row
-                width={168.0}
+                width={160.0}
                 height={38.0}
                 pad_x={12.0}
                 gap={10.0}
-                radius={10.0}
+                radius={19.0}
                 align={.Middle}
                 rigid
                 on_press=>{
@@ -1559,16 +1592,16 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   }
                 }
                 ref_view={fn(row : view::View) -> Unit {
-                  let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 38.0))
+                  let _ = motion::press_feel(row, hovers=false, sink_px=1.2, sink_most=0.02, size=(160.0, 38.0))
                   let hov = hover_eased(row, 110.0)
                   let sel = state_eased(row, fn() { st.cur_root.get() == "settings" }, motion::tween(150.0, ease=.Out))
                   let _ = row
                     .ground(view::Live::By(fn() {
-                      let base = mix_rgba(0x00000000L, c_fill_08, hov.shown(row))
-                      mix_rgba(base, c_fill_16, sel.shown(row))
+                      let base = mix_rgba(0x00000000L, c_fill_12, hov.shown(row))
+                      mix_rgba(base, c_fill_22, sel.shown(row))
                     }))
                     .edge(view::Live::By(fn() {
-                      (1.0, mix_rgba(0x00000000L, c_border_mid, sel.shown(row)))
+                      (1.0, mix_rgba(0x00000000L, 0xFFFFFF28L, sel.shown(row)))
                     }))
                   <ui::Box in={row} width={16.0} height={16.0} center ref_view={fn(iv : view::View) -> Unit {
                     let _ = kit::svg_icon_paths(
@@ -1593,11 +1626,11 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               <ui::Box height={4.0} />
 
               <ui::Row
-                width={168.0}
-                height={46.0}
-                pad_x={12.0}
+                width={160.0}
+                height={44.0}
+                pad_x={11.0}
                 gap={8.0}
-                radius={14.0}
+                radius={18.0}
                 align={.Middle}
                 rigid
                 on_press=>{
@@ -1608,7 +1641,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   }
                 }
                 ref_view={fn(conn_btn : view::View) -> Unit {
-                  let _ = motion::press_feel(conn_btn, hovers=false, sink_px=1.2, sink_most=0.02, size=(168.0, 46.0))
+                  let _ = motion::press_feel(conn_btn, hovers=false, sink_px=1.2, sink_most=0.02, size=(160.0, 44.0))
                   let hov = hover_eased(conn_btn, 110.0)
                   let sel = state_eased(conn_btn, fn() { st.cur_root.get() == "settings" }, motion::tween(150.0, ease=.Out))
                   let _ = conn_btn
@@ -1643,7 +1676,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     }
                     lines={1}
                   />
-                  <ui::Box width={114.0} clip>
+                  <ui::Box width={106.0} clip>
                     <ui::Text
                       size={10.5}
                       weight={400}
@@ -1665,11 +1698,24 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 <ui::Text size={13.0} weight={500} color={c_ink_45} text="›" lines={1} />
               </ui::Row>
             </ui::Col>
+          </ui::Box>
 
-            <ui::Box width={1.0} height={576.0} bg={c_border_soft} />
+          <ui::Box
+            width={738.0}
+            height={556.0}
+            radius={28.0}
+            bg={c_panel_bg}
+            border_color={c_border_mid}
+            border_width={1.0}
+            clip
+            ref_view={fn(panel : view::View) -> Unit {
+              let _ = panel
+                .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
+                .shadow_outside(view::Live::Is(true))
+              mount_top_rim(panel, 738.0, 28.0)
 
-            <ui::Col width={739.0} height={576.0} gap={0.0}>
-              <ui::Row width={739.0} height={64.0} pad_x={24.0} align={.Middle} gap={10.0} rigid>
+              <ui::Col in={panel} width={738.0} height={556.0} gap={0.0}>
+                <ui::Row width={738.0} height={64.0} pad_x={24.0} align={.Middle} gap={10.0} rigid>
                 <ui::Show when={fn() { st.cur_path.get().length() == 0 }} at_once>
                   <ui::Row align={.Middle} gap={8.0} rigid>
                     <ui::Text
@@ -1790,10 +1836,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 </ui::Show>
               </ui::Row>
 
-              <ui::Box width={739.0} height={1.0} bg={c_border_soft} />
+              <ui::Box width={738.0} height={1.0} bg={c_border_soft} />
 
               <ui::Box
-                width={739.0}
+                width={738.0}
                 height={511.0}
                 clip
                 ref_view={fn(body : view::View) -> Unit {
@@ -1835,7 +1881,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           >
                             <ui::Col gap={10.0}>
                               <ui::Text size={15.0} weight={600} color={c_ink} text_by=>{tr(st.is_en.get(), "继续观看", "Continue Watching")} />
-                              <ui::Row gap={17.0} rigid ref_view={fn(rec_row : view::View) -> Unit {
+                              <ui::Row gap={16.0} rigid ref_view={fn(rec_row : view::View) -> Unit {
                                 rec_row.each_of(fn() { parse_items(st.recent_raw.get()) }, fn(slot : view::View, item : MediaItem) -> Unit {
                                   render_video_card(slot, item, st.cur_root, st.is_en, true)
                                 }, at_once=true)
@@ -1848,7 +1894,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                               <ui::Text size={13.0} weight={600} color={c_ink_55} text_by=>{tr(st.is_en.get(), "子文件夹", "Folders")} />
                               <ui::Col gap={10.0} ref_view={fn(dir_col : view::View) -> Unit {
                                 dir_col.each_of(fn() { chunk_rows(filter_dirs(parse_items(st.items_raw.get())), 3) }, fn(rslot : view::View, row_dirs : Array[MediaItem]) -> Unit {
-                                  <ui::Row in={rslot} gap={17.0} rigid ref_view={fn(dr : view::View) -> Unit {
+                                  <ui::Row in={rslot} gap={16.0} rigid ref_view={fn(dr : view::View) -> Unit {
                                     let mut idx = 0
                                     while idx < row_dirs.length() {
                                       render_folder_chip(dr, row_dirs[idx], st.cur_root, st.cur_path)
@@ -1887,7 +1933,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
 
                             <ui::Col gap={18.0} ref_view={fn(rows_col : view::View) -> Unit {
                               rows_col.each_of(fn() { chunk_rows(filter_videos(parse_items(st.items_raw.get()), st.filter_mode.get()), 3) }, fn(row_slot : view::View, row_items : Array[MediaItem]) -> Unit {
-                                <ui::Row in={row_slot} gap={17.0} rigid ref_view={fn(card_row : view::View) -> Unit {
+                                <ui::Row in={row_slot} gap={16.0} rigid ref_view={fn(card_row : view::View) -> Unit {
                                   let mut idx = 0
                                   while idx < row_items.length() {
                                     render_video_card(card_row, row_items[idx], st.cur_root, st.is_en, false)
@@ -1902,17 +1948,22 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     },
                     fill=true,
                   )
-                  mount_scrim(body, 0.0, 463.0, 739.0, 48.0, 0x12141C00L, 0x12141CEEL)
+                  mount_scrim(body, 0.0, 443.0, 738.0, 48.0, 0x1A1D2600L, 0x1A1D26E2L)
                 }}
               />
-            </ui::Col>
-          </ui::Row>
-
-          <ui::Box in={panel} over x={442.0} y={7.0} width={52.0} height={4.0} radius={2.0} bg={0xFFFFFF44L} />
-          <ui::Box in={panel} over x={418.0} y={565.0} width={100.0} height={4.0} radius={2.0} bg={0xFFFFFF44L} />
-        }}
-      />
-    </ui::Box>
+              </ui::Col>
+            }}
+          />
+        </ui::Row>
+        <ui::Row width={936.0} height={6.0} gap={0.0} rigid>
+          <ui::Box width={198.0} height={6.0} />
+          <ui::Box width={738.0} height={6.0} center>
+            <ui::Box width={112.0} height={5.0} radius={2.5} bg={0xFFFFFF55L} />
+          </ui::Box>
+        </ui::Row>
+        </ui::Col>
+      }}
+    />
   </ui::Show>
 
   <ui::Box in={root} over fill shown_by=>{st.in_player.get()}>
@@ -1923,7 +1974,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
         <ui::Row width={720.0} along={.End} rigid>
           <ui::Box
             width={472.0}
-            radius={24.0}
+            radius={26.0}
             bg={c_pop_bg}
             border_color={c_border_mid}
             border_width={1.0}
@@ -1936,7 +1987,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 carries=true,
               )
               let _ = pop
-                .shadow(view::Live::Is((10.0, 4.0, 0x00000066L)))
+                .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
                 .shadow_outside(view::Live::Is(true))
                 .alpha(view::Live::By(fn() { p() }))
                 .scale(view::Live::By(fn() { 0.88 + 0.12 * p() }), about=view::Pivot::At(0.85, 1.0))
@@ -1944,6 +1995,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   fn(_w : Double, _h : Double, _at : Double) -> (Double, Double) { (0.0, (1.0 - p()) * 20.0) },
                   fn(_w : Double, _h : Double) -> Double { 0.0 },
                 )
+              mount_top_rim(pop, 472.0, 26.0)
             }}
           >
             <ui::Col width={472.0} pad_x={18.0} pad_y={14.0} gap={9.0}>
@@ -2430,17 +2482,19 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
         >
           <ui::Box
             width={720.0}
-            radius={28.0}
+            radius={34.0}
             bg={c_hud_bg}
             border_color={c_border_mid}
             border_width={1.0}
+            clip
             ref_view={fn(hud : view::View) -> Unit {
               let _ = hud
-                .shadow(view::Live::Is((10.0, 4.0, 0x00000066L)))
+                .shadow(view::Live::Is((12.0, 6.0, 0x00000066L)))
                 .shadow_outside(view::Live::Is(true))
+              mount_top_rim(hud, 720.0, 34.0)
             }}
           >
-            <ui::Col width={720.0} pad_x={20.0} pad_y={14.0} gap={8.0}>
+            <ui::Col width={720.0} pad_x={22.0} pad_y={14.0} gap={8.0}>
               <ui::Row height={44.0} align={.Middle} gap={14.0} rigid>
                 <ui::Box
                   width={44.0}
@@ -2449,7 +2503,11 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   center
                   on_press=>{ cmd_toggle_play() }
                   ref_view={fn(pb : view::View) -> Unit {
-                    attach_pill_feel(pb, (44.0, 44.0), c_on_white, c_ink, 0L, 0L, 0.0)
+                    let _ = motion::press_feel(pb, hovers=false, sink_px=1.6, sink_most=0.04, size=(44.0, 44.0))
+                    let hov = hover_eased(pb, 110.0)
+                    let _ = pb
+                      .scale(view::Live::By(fn() { 1.0 + 0.05 * hov.shown(pb) }))
+                      .ground(view::Live::By(fn() { mix_rgba(c_on_white, c_ink, hov.shown(pb)) }))
                   }}
                 >
                   <ui::Box shown_by=>{st.playing.get()} ref_view={fn(pi : view::View) -> Unit {
@@ -2484,13 +2542,13 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                   />
                 </ui::Col>
 
-                <ui::Row align={.Middle} gap={10.0} rigid>
+                <ui::Row align={.Middle} gap={6.0} rigid>
                   <ui::Show when={fn() { st.show_restart_hint.get() }} at_once>
                     <ui::Box ref_view={fn(rb : view::View) -> Unit {
                       mount_icon_btn(rb, ic_restart, fn() { false }, fn() { cmd_restart() })
                     }} />
                   </ui::Show>
-                  <ui::Box width={38.0} height={38.0} ref_view={fn(cb : view::View) -> Unit {
+                  <ui::Box width={44.0} height={44.0} ref_view={fn(cb : view::View) -> Unit {
                     mount_icon_btn(cb, ic_cc, fn() { st.popover_open.get() && st.popover_tab.get() == 1 }, fn() {
                       let open_now = st.popover_open.untracked()
                       let tab_now = st.popover_tab.untracked()
@@ -2506,13 +2564,13 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     <ui::Box
                       in={cb}
                       over
-                      x={28.0}
-                      y={3.0}
+                      x={30.0}
+                      y={6.0}
                       width={7.0}
                       height={7.0}
                       radius={3.5}
                       bg={c_green}
-                      border_color={0x0E1018FFL}
+                      border_color={0x1C1F2AFFL}
                       border_width={1.2}
                       shown_by=>{
                         st.sub_enabled.get() &&
@@ -2577,7 +2635,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Row>
             </ui::Col>
           </ui::Box>
-          <ui::Box width={108.0} height={6.0} radius={3.0} bg={0xFFFFFF55L} />
+          <ui::Box width={112.0} height={5.0} radius={2.5} bg={0xFFFFFF55L} />
         </ui::Col>
       </ui::Show>
 

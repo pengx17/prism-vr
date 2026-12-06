@@ -30,3 +30,4 @@ Thumbs.db
 *.swp
 *.tmp
 *.log
+.wrangler/
