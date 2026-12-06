@@ -8,6 +8,8 @@
     public void onCompositorOverrun(int);
     public void onUiCommand(int, int, double, java.lang.String, java.lang.String, java.lang.String);
     public void onControllerAction(int, double);
+    public void onSrOesTextureReady(int);
+    public boolean updateSrTexImage(float[]);
 }
 
 -keep class dev.pengx.prismvr.PrismText {

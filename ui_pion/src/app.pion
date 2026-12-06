@@ -897,6 +897,9 @@ pub struct PrismState {
   pub scrub_preview_sec : signals::Signal[Double]
   pub scrub_preview_frac : signals::Signal[Double]
   pub update_info_raw : signals::Signal[String]
+  pub super_res_mode : signals::Signal[Int]
+  pub sr_gpu_active : signals::Signal[Bool]
+  pub sub_focus_mode : signals::Signal[Int]
 }
 
 fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
@@ -1431,9 +1434,12 @@ pub fn build_app(root : view::View) -> Unit {
     scrub_preview_sec: signals::signal(0.0),
     scrub_preview_frac: signals::signal(0.0),
     update_info_raw: signals::signal(""),
+    super_res_mode: signals::signal(1),
+    sr_gpu_active: signals::signal(false),
+    sub_focus_mode: signals::signal(0),
   }
 
-  let snap = FixedArray::make(38, 0.0)
+  let snap = FixedArray::make(41, 0.0)
   let last_gen = signals::signal(-1)
 
   let _ = ui::on_before_frame(fn() -> Unit {
@@ -1479,6 +1485,9 @@ pub fn build_app(root : view::View) -> Unit {
       set_int_if(st.seat_preset, snap[35].to_int())
       set_bool_if(st.soft_edge, snap[36] > 0.5)
       set_bool_if(st.hand_tracking, snap[37] > 0.5)
+      set_int_if(st.super_res_mode, snap[38].to_int())
+      set_bool_if(st.sr_gpu_active, snap[39] > 0.5)
+      set_int_if(st.sub_focus_mode, snap[40].to_int())
 
       set_str_if(st.status_msg, state_text(1))
       let r_raw = state_text(2)
@@ -2122,7 +2131,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Row>
 
               <ui::Show when={fn() { st.popover_tab.get() == 0 }} at_once>
-                <ui::Col gap={11.0} ref_view={fn(tc : view::View) -> Unit {
+                <ui::Col gap={9.0} ref_view={fn(tc : view::View) -> Unit {
                   let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
                   let _ = tc
                     .alpha(view::Live::By(fn() { 0.35 + 0.65 * p() }))
@@ -2156,30 +2165,50 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           }
                         },
                         360.0,
-                        34.0,
+                        32.0,
                         12.0,
                       )
                     }} />
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
-                    <ui::Box width={180.0}>
-                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "关闭 3D（2D观看）", "Force 2D (No Stereo)")} lines={1} />
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "超分", "Super-Res")} />
                     </ui::Box>
-                    <ui::Spacer />
-                    <ui::Box ref_view={fn(mt : view::View) -> Unit {
-                      mount_toggle(mt, st.force_mono, fn(v : Bool) -> Unit { cmd_set_force_mono(v) })
+                    <ui::Box ref_view={fn(srm : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        srm,
+                        ["关", "硬件超清", "FSR 超分"],
+                        ["Off", "HW Sharp", "FSR1 GPU"],
+                        st.is_en,
+                        fn() { st.super_res_mode.get() },
+                        fn(i : Int) -> Unit {
+                          st.super_res_mode.set(i)
+                          cmd_set_super_res(i)
+                        },
+                        360.0,
+                        32.0,
+                        12.0,
+                      )
                     }} />
                   </ui::Row>
 
-                  <ui::Row align={.Middle} rigid>
-                    <ui::Box width={120.0}>
-                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "左右眼互换", "Swap Eyes")} lines={1} />
-                    </ui::Box>
-                    <ui::Spacer />
-                    <ui::Box ref_view={fn(tg : view::View) -> Unit {
-                      mount_toggle(tg, st.swap_eyes, fn(v : Bool) -> Unit { cmd_set_swap_eyes(v) })
-                    }} />
+                  <ui::Row align={.Middle} gap={14.0} rigid>
+                    <ui::Row grow={1.0} align={.Middle} rigid>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "2D 观看", "Force 2D")} lines={1} />
+                      <ui::Spacer />
+                      <ui::Box ref_view={fn(mt : view::View) -> Unit {
+                        mount_toggle(mt, st.force_mono, fn(v : Bool) -> Unit { cmd_set_force_mono(v) })
+                      }} />
+                    </ui::Row>
+                    <ui::Box width={1.0} height={18.0} bg={c_border_soft} />
+                    <ui::Row grow={1.0} align={.Middle} rigid>
+                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "左右眼互换", "Swap Eyes")} lines={1} />
+                      <ui::Spacer />
+                      <ui::Box ref_view={fn(tg : view::View) -> Unit {
+                        mount_toggle(tg, st.swap_eyes, fn(v : Bool) -> Unit { cmd_set_swap_eyes(v) })
+                      }} />
+                    </ui::Row>
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
@@ -2422,7 +2451,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Show>
 
               <ui::Show when={fn() { st.popover_tab.get() == 2 }} at_once>
-                <ui::Col gap={7.0} ref_view={fn(tc : view::View) -> Unit {
+                <ui::Col gap={6.0} ref_view={fn(tc : view::View) -> Unit {
                   let p = motion::presence_in(tc, motion::tween(150.0, ease=.Out), carries=false)
                   let _ = tc
                     .alpha(view::Live::By(fn() { 0.35 + 0.65 * p() }))
@@ -2570,7 +2599,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           cmd_set_sub_style(i)
                         },
                         380.0,
-                        30.0,
+                        28.0,
                         12.0,
                       )
                     }} />
@@ -2593,7 +2622,29 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           cmd_set_sub_follow(f)
                         },
                         380.0,
-                        30.0,
+                        28.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "对焦", "Focus")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(fmr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        fmr,
+                        ["自动对焦", "手动深度", "单眼零重影"],
+                        ["Auto Depth", "Manual", "Mono-Eye"],
+                        st.is_en,
+                        fn() { st.sub_focus_mode.get() },
+                        fn(i : Int) -> Unit {
+                          st.sub_focus_mode.set(i)
+                          cmd_set_sub_focus_mode(i)
+                        },
+                        380.0,
+                        28.0,
                         12.0,
                       )
                     }} />
@@ -2607,6 +2658,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                       mount_slider(sd, fn() { st.sub_dist.get() }, fn(v : Double) -> Unit {
                         st.sub_dist.set(v)
                         cmd_set_sub_dist(v)
+                        if st.sub_focus_mode.untracked() != 1 {
+                          st.sub_focus_mode.set(1)
+                          cmd_set_sub_focus_mode(1)
+                        }
                       }, 0.5, 4.5, 0.05)
                     }} />
                     <ui::Row width={44.0} along={.End} rigid>
@@ -2622,6 +2677,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         on_press=>{
                           st.sub_dist.set(0.7)
                           cmd_set_sub_dist(0.7)
+                          if st.sub_focus_mode.untracked() != 1 {
+                            st.sub_focus_mode.set(1)
+                            cmd_set_sub_focus_mode(1)
+                          }
                         }
                         ref_view={fn(db : view::View) -> Unit {
                           attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
@@ -2637,6 +2696,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         on_press=>{
                           st.sub_dist.set(1.0)
                           cmd_set_sub_dist(1.0)
+                          if st.sub_focus_mode.untracked() != 1 {
+                            st.sub_focus_mode.set(1)
+                            cmd_set_sub_focus_mode(1)
+                          }
                         }
                         ref_view={fn(db : view::View) -> Unit {
                           attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
@@ -2652,6 +2715,10 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         on_press=>{
                           st.sub_dist.set(2.0)
                           cmd_set_sub_dist(2.0)
+                          if st.sub_focus_mode.untracked() != 1 {
+                            st.sub_focus_mode.set(1)
+                            cmd_set_sub_focus_mode(1)
+                          }
                         }
                         ref_view={fn(db : view::View) -> Unit {
                           attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)

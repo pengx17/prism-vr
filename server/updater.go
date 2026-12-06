@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	ServerVersion     = "0.4.1"
+	ServerVersion     = "0.5.0"
 	UpdateManifestURL = "https://prismvr.pages.dev/dl/latest.json"
 )
 

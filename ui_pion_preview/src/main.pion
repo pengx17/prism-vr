@@ -44,7 +44,7 @@ fn make_state(
     actual_hz: signals::signal(120),
     now_title: signals::signal(if pop_open { "Interstellar IMAX" } else { "Kyoto Night Walk" }),
     part_label: signals::signal(if pop_open { "" } else { "段 2/4" }),
-    diag_line: signals::signal("码率 95 Mbps  ·  网速 186 Mbps  ·  缓冲 24 s  ·  掉帧 0  ·  120 Hz"),
+    diag_line: signals::signal("码率 95 Mbps  ·  网速 186 Mbps  ·  缓冲 24 s  ·  掉帧 0  ·  120 Hz  ·  FSR1"),
     stutter_short: signals::signal(if pop_open { "网络慢" } else { "" }),
     stutter_pill: signals::signal(if !hud_open { "网络慢 · 42 / 95 Mbps" } else { "" }),
     show_restart_hint: signals::signal(false),
@@ -55,7 +55,7 @@ fn make_state(
     popover_tab: signals::signal(0),
     sub_enabled: signals::signal(true),
     sub_track_idx: signals::signal(0),
-    sub_dist: signals::signal(2.2),
+    sub_dist: signals::signal(0.85),
     sub_height_deg: signals::signal(-16.0),
     sub_scale: signals::signal(1.0),
     sub_offset_sec: signals::signal(0.0),
@@ -75,7 +75,10 @@ fn make_state(
     scrub_preview_active: signals::signal(false),
     scrub_preview_sec: signals::signal(1425.0),
     scrub_preview_frac: signals::signal(0.41),
-    update_info_raw: signals::signal("0.4.0\t0.4.0\t0\tup_to_date\t0\t6.5 MB\t"),
+    update_info_raw: signals::signal("0.5.0\t0.5.0\t0\tup_to_date\t0\t8.2 MB\t"),
+    super_res_mode: signals::signal(2),
+    sr_gpu_active: signals::signal(true),
+    sub_focus_mode: signals::signal(0),
   }
 }
 

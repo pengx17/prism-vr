@@ -133,6 +133,8 @@ pub fn cmd_set_seat_preset(seat : Int) -> Unit { c_prism_cmd_action(35, seat, 0.
 pub fn cmd_set_soft_edge(on : Bool) -> Unit { c_prism_cmd_action(36, if on { 1 } else { 0 }, 0.0) }
 pub fn cmd_check_update() -> Unit { c_prism_cmd_action(37, 0, 0.0) }
 pub fn cmd_apply_update() -> Unit { c_prism_cmd_action(38, 0, 0.0) }
+pub fn cmd_set_super_res(mode : Int) -> Unit { c_prism_cmd_action(39, mode, 0.0) }
+pub fn cmd_set_sub_focus_mode(mode : Int) -> Unit { c_prism_cmd_action(40, mode, 0.0) }
 
 pub fn state_gen() -> Int { c_prism_state_gen() }
 pub fn pointer_x() -> Double { c_prism_pointer_x() }
@@ -332,7 +334,7 @@ pub fn parse_sub_tracks(raw : String) -> Array[SubTrackItem] {
 pub fn parse_update_info(raw : String) -> UpdateInfo {
   let cols = split_by(raw, 9)
   UpdateInfo::{
-    cur_ver: if cols.length() >= 1 && cols[0].length() > 0 { cols[0] } else { "0.4.0" },
+    cur_ver: if cols.length() >= 1 && cols[0].length() > 0 { cols[0] } else { "0.5.0" },
     latest_ver: if cols.length() >= 2 { cols[1] } else { "" },
     available: if cols.length() >= 3 { cols[2] == "1" } else { false },
     state: if cols.length() >= 4 { cols[3] } else { "idle" },

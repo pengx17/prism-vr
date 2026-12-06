@@ -20,7 +20,9 @@
 #include <vector>
 
 #include "prism_controller.h"
+#include "prism_fsr1.h"
 #include "prism_invar_host.h"
+#include "prism_sr_math.h"
 #include "prism_subtitle_math.h"
 #include "prism_vision_math.h"
 
@@ -174,6 +176,12 @@ struct SharedData {
     bool subAiReady = false;
     int subStyle = 0;
     int subFollow = 1;
+    int subFocusMode = prism::kSubFocusAuto;
+    float autoSubDist = 0.0f;
+
+    int superResMode = prism::kSuperResHardware;
+    bool srGpuActive = false;
+    float srSharpness = 0.25f;
 
     int envMode = 0;
     float immersion = 0.78f;
@@ -204,8 +212,11 @@ static jmethodID g_mUiCommand = nullptr;
 static jmethodID g_mCtrlAction = nullptr;
 static jmethodID g_mActualHz = nullptr;
 static jmethodID g_mCompOverrun = nullptr;
+static jmethodID g_mSrOesReady = nullptr;
+static jmethodID g_mUpdateSrTex = nullptr;
 
 static std::atomic<bool> g_running{false};
+static std::atomic<bool> g_srFrameReady{false};
 static std::thread g_xrThread;
 static std::mutex g_sharedMu;
 static SharedData g_shared;
@@ -455,6 +466,8 @@ static void xrThreadMain() {
     if (hasHandTrackingExt) exts.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
     bool hasHandAimExt = hasHandTrackingExt && hasExt(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
     if (hasHandAimExt) exts.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
+    bool hasLayerSettingsExt = hasExt(XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME);
+    if (hasLayerSettingsExt) exts.push_back(XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME);
 
     auto androidCI = xrMake<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);
     androidCI.applicationVM = g_vm;
@@ -505,9 +518,10 @@ static void xrThreadMain() {
     if (XR_SUCCEEDED(xrGetSystemProperties(instance, systemId, &sysProps))) {
         supportsPassthrough = hasPassthroughExt && ((sysPtProps.capabilities & XR_PASSTHROUGH_CAPABILITY_BIT_FB) != 0);
         supportsHandTracking = hasHandTrackingExt && (sysHandProps.supportsHandTracking == XR_TRUE);
-        LOGI("OpenXR system=%s maxLayerCount=%u pt=%d hand=%d handAim=%d",
+        LOGI("OpenXR system=%s maxLayerCount=%u pt=%d hand=%d handAim=%d layerSettings=%d",
              sysProps.systemName, sysProps.graphicsProperties.maxLayerCount,
-             supportsPassthrough ? 1 : 0, supportsHandTracking ? 1 : 0, hasHandAimExt ? 1 : 0);
+             supportsPassthrough ? 1 : 0, supportsHandTracking ? 1 : 0,
+             hasHandAimExt ? 1 : 0, hasLayerSettingsExt ? 1 : 0);
     }
 
     PFN_xrGetOpenGLESGraphicsRequirementsKHR pfnGetGLReqs = nullptr;
@@ -744,6 +758,31 @@ static void xrThreadMain() {
 
     prism_invar_init(env, g_activity);
 
+    prism::Fsr1Pipeline fsr;
+    XrSwapchain srSwapchain = XR_NULL_HANDLE;
+    std::vector<GLuint> srFbos;
+    int srOutW = 0;
+    int srOutH = 0;
+    bool srHasFrame = false;
+    jfloatArray srMatArr = env->NewFloatArray(16);
+    if (fsr.init() && g_mSrOesReady) {
+        env->CallVoidMethod(g_activity, g_mSrOesReady, (jint)fsr.oesTex);
+    }
+    auto destroySrSwapchain = [&]() {
+        if (!srFbos.empty()) {
+            glDeleteFramebuffers((GLsizei)srFbos.size(), srFbos.data());
+            srFbos.clear();
+        }
+        if (srSwapchain != XR_NULL_HANDLE) {
+            xrDestroySwapchain(srSwapchain);
+            srSwapchain = XR_NULL_HANDLE;
+        }
+        fsr.releaseIntermediate();
+        srOutW = 0;
+        srOutH = 0;
+        srHasFrame = false;
+    };
+
     auto setCI = xrMake<XrActionSetCreateInfo>(XR_TYPE_ACTION_SET_CREATE_INFO);
     std::strcpy(setCI.actionSetName, "prism_input");
     std::strcpy(setCI.localizedActionSetName, "PrismVR Input");
@@ -834,7 +873,9 @@ static void xrThreadMain() {
     Vec3 hudAnchor{0.0f, 0.0f, 0.0f};
     float baseYaw = 0.0f;
     float subYaw = 0.0f;
+    float liveSubDist = 1.0f;
     bool prevInPlayerForSub = false;
+    bool prevSrActiveForUi = false;
     float libYaw = 0.0f;
     float libPitchDeg = 0.0f;
     float libDist = 1.60f;
@@ -922,6 +963,8 @@ static void xrThreadMain() {
                     (double)snap.envMode, (double)snap.immersion,
                     snap.cinemaCurved ? 1.0 : 0.0, (double)snap.seatPreset,
                     snap.softEdge ? 1.0 : 0.0, 0.0,
+                    (double)snap.superResMode, snap.srGpuActive ? 1.0 : 0.0,
+                    (double)snap.subFocusMode,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -1353,13 +1396,16 @@ static void xrThreadMain() {
                                     (nowSec < uiExitGraceUntilSec);
 
         if (uiLayerVisible) {
+            bool srNowActive = snap.srGpuActive && fsr.ready && srSwapchain != XR_NULL_HANDLE;
             bool stateChanged = (ctrl.mode != prevMode) ||
                                 (ctrl.popoverOpen != prevPopover) ||
                                 (ctrl.scrubActive != prevScrub) ||
                                 (ctrl.scrubActive && std::fabs(ctrl.scrubTargetSec - prevScrubSec) > 0.25) ||
                                 (anyBareHandActive != prevAnyBareHand) ||
+                                (srNowActive != prevSrActiveForUi) ||
                                 snap.scalarDirty;
             prevAnyBareHand = anyBareHandActive;
+            prevSrActiveForUi = srNowActive;
             if (stateChanged) {
                 double vals[PRISM_SCALAR_COUNT] = {
                     snap.serverOnline ? 1.0 : 0.0,
@@ -1400,6 +1446,9 @@ static void xrThreadMain() {
                     (double)snap.seatPreset,
                     snap.softEdge ? 1.0 : 0.0,
                     anyBareHandActive ? 1.0 : 0.0,
+                    (double)snap.superResMode,
+                    srNowActive ? 1.0 : 0.0,
+                    (double)snap.subFocusMode,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -1584,15 +1633,82 @@ static void xrThreadMain() {
             }
         }
 
+        bool wantSrGpu = frameState.shouldRender && snap.inPlayer && snap.srGpuActive && fsr.ready &&
+                         prism::shouldUseGpuFsr(snap.superResMode, snap.videoW, snap.videoH);
+        if (wantSrGpu) {
+            prism::SrSize targetSz = prism::computeSrOutputSize(snap.videoW, snap.videoH, snap.stereo);
+            if (srSwapchain == XR_NULL_HANDLE || srOutW != targetSz.width || srOutH != targetSz.height) {
+                destroySrSwapchain();
+                if (createGlSwapchain(targetSz.width, targetSz.height, srSwapchain, srFbos)) {
+                    srOutW = targetSz.width;
+                    srOutH = targetSz.height;
+                    LOGI("srSwapchain created %dx%d (src=%dx%d stereo=%d)", srOutW, srOutH, snap.videoW, snap.videoH, snap.stereo);
+                }
+            }
+            if (srSwapchain != XR_NULL_HANDLE && g_srFrameReady.exchange(false) && g_mUpdateSrTex && srMatArr) {
+                if (env->CallBooleanMethod(g_activity, g_mUpdateSrTex, srMatArr) == JNI_TRUE) {
+                    float texMat[16];
+                    env->GetFloatArrayRegion(srMatArr, 0, 16, texMat);
+                    uint32_t srIdx = 0;
+                    auto acq = xrMake<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
+                    if (XR_SUCCEEDED(xrAcquireSwapchainImage(srSwapchain, &acq, &srIdx))) {
+                        auto wi = xrMake<XrSwapchainImageWaitInfo>(XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO);
+                        wi.timeout = XR_INFINITE_DURATION;
+                        xrWaitSwapchainImage(srSwapchain, &wi);
+                        fsr.render(srFbos[srIdx], srOutW, srOutH, snap.videoW, snap.videoH, snap.stereo, snap.srSharpness, texMat);
+                        auto rel = xrMake<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
+                        xrReleaseSwapchainImage(srSwapchain, &rel);
+                        srHasFrame = true;
+                    }
+                }
+            }
+        } else if (srSwapchain != XR_NULL_HANDLE) {
+            destroySrSwapchain();
+        }
+
+        const bool useSr = wantSrGpu && srSwapchain != XR_NULL_HANDLE && srHasFrame;
+        const XrSwapchain activeVidSc = useSr ? srSwapchain : videoSwapchain;
+
         auto dimScale = xrMake<XrCompositionLayerColorScaleBiasKHR>(XR_TYPE_COMPOSITION_LAYER_COLOR_SCALE_BIAS_KHR);
         dimScale.colorScale = {0.7f, 0.7f, 0.7f, 1.0f};
         dimScale.colorBias = {0.0f, 0.0f, 0.0f, 0.0f};
         void* videoDimNext = (hasColorScaleExt && ctrl.mode == prism::Mode::PlayingHud) ? (void*)&dimScale : nullptr;
 
+        auto vidSettings = xrMake<XrCompositionLayerSettingsFB>(XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB);
+        void* vidSettingsNext = videoDimNext;
+        if (hasLayerSettingsExt) {
+            if (useSr) {
+                vidSettings.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SUPER_SAMPLING_BIT_FB;
+                vidSettings.next = videoDimNext;
+                vidSettingsNext = &vidSettings;
+            } else if (snap.superResMode != prism::kSuperResOff) {
+                vidSettings.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SUPER_SAMPLING_BIT_FB |
+                                         XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SHARPENING_BIT_FB;
+                vidSettings.next = videoDimNext;
+                vidSettingsNext = &vidSettings;
+            }
+        }
+
         auto vidImgLayout = xrMake<XrCompositionLayerImageLayoutFB>(XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB);
-        vidImgLayout.next = videoDimNext;
+        vidImgLayout.next = vidSettingsNext;
         vidImgLayout.flags = XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB;
-        const void* videoNext = hasImgLayoutExt ? (const void*)&vidImgLayout : (const void*)videoDimNext;
+        const void* videoNext = (hasImgLayoutExt && !useSr) ? (const void*)&vidImgLayout : (const void*)vidSettingsNext;
+
+        auto subSettings = xrMake<XrCompositionLayerSettingsFB>(XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB);
+        void* subSettingsNext = videoDimNext;
+        if (hasLayerSettingsExt) {
+            subSettings.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SUPER_SAMPLING_BIT_FB;
+            subSettings.next = videoDimNext;
+            subSettingsNext = &subSettings;
+        }
+        auto subImgLayout = xrMake<XrCompositionLayerImageLayoutFB>(XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB);
+        subImgLayout.next = subSettingsNext;
+        subImgLayout.flags = XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB;
+        const void* subNext = hasImgLayoutExt ? (const void*)&subImgLayout : (const void*)subSettingsNext;
+
+        auto uiSettings = xrMake<XrCompositionLayerSettingsFB>(XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB);
+        uiSettings.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SUPER_SAMPLING_BIT_FB;
+        const void* uiNext = hasLayerSettingsExt ? (const void*)&uiSettings : nullptr;
 
         XrCompositionLayerEquirect2KHR eqLayers[2];
         XrCompositionLayerQuad flatLayers[2];
@@ -1608,7 +1724,7 @@ static void xrThreadMain() {
         bool usedCurvedCinema = false;
         prism::CurvedCinemaParams lastCurvedParams{};
 
-        if (frameState.shouldRender && snap.inPlayer && videoSwapchain != XR_NULL_HANDLE) {
+        if (frameState.shouldRender && snap.inPlayer && activeVidSc != XR_NULL_HANDLE) {
             XrQuaternionf qVidOrient = lastVidOrient;
 
             if (snap.proj == 0 && glowSwapchain != XR_NULL_HANDLE && ptOpacity < 0.45f) {
@@ -1633,14 +1749,19 @@ static void xrThreadMain() {
             const int eyes = (snap.stereo == 0 || suppressStereoForUi) ? 1 : 2;
             const bool wantCurved = (snap.proj == 0 && snap.cinemaCurved && hasCylinderExt);
             prism::CurvedCinemaParams cp = prism::computeCurvedCinema(snap.distance, snap.videoW, snap.videoH, snap.stereo);
+            const int texW = useSr ? srOutW : 4096;
+            const int texH = useSr ? srOutH : 2048;
 
             for (int eye = 0; eye < eyes; eye++) {
                 int srcEye = snap.swapEyes ? (1 - eye) : eye;
-                XrRect2Di rect{{0, 0}, {4096, 2048}};
+                XrRect2Di rect{{0, 0}, {texW, texH}};
                 if (snap.stereo == 1) {
-                    rect = {{srcEye * 2048, 0}, {2048, 2048}};
+                    int halfW = texW / 2;
+                    rect = {{srcEye * halfW, 0}, {halfW, texH}};
                 } else if (snap.stereo == 2) {
-                    rect = {{0, srcEye * 1024}, {4096, 1024}};
+                    int halfH = texH / 2;
+                    int yOff = useSr ? ((1 - srcEye) * halfH) : (srcEye * halfH);
+                    rect = {{0, yOff}, {texW, halfH}};
                 }
                 XrEyeVisibility vis = (eyes == 1) ? XR_EYE_VISIBILITY_BOTH
                         : (eye == 0 ? XR_EYE_VISIBILITY_LEFT : XR_EYE_VISIBILITY_RIGHT);
@@ -1652,7 +1773,7 @@ static void xrThreadMain() {
                     eq.layerFlags = 0;
                     eq.space = localSpace;
                     eq.eyeVisibility = vis;
-                    eq.subImage.swapchain = videoSwapchain;
+                    eq.subImage.swapchain = activeVidSc;
                     eq.subImage.imageRect = rect;
                     eq.subImage.imageArrayIndex = 0;
                     constexpr float kDomeRadius = 5.0f;
@@ -1675,7 +1796,7 @@ static void xrThreadMain() {
                     cy.layerFlags = 0;
                     cy.space = localSpace;
                     cy.eyeVisibility = vis;
-                    cy.subImage.swapchain = videoSwapchain;
+                    cy.subImage.swapchain = activeVidSc;
                     cy.subImage.imageRect = rect;
                     cy.subImage.imageArrayIndex = 0;
                     cy.pose = {qVidOrient, {baseAnchor.x, baseAnchor.y, baseAnchor.z}};
@@ -1692,7 +1813,7 @@ static void xrThreadMain() {
                     fl.layerFlags = 0;
                     fl.space = localSpace;
                     fl.eyeVisibility = vis;
-                    fl.subImage.swapchain = videoSwapchain;
+                    fl.subImage.swapchain = activeVidSc;
                     fl.subImage.imageRect = rect;
                     fl.subImage.imageArrayIndex = 0;
                     Vec3 dir = qRotate(qVidOrient, {0, 0, -1});
@@ -1751,10 +1872,17 @@ static void xrThreadMain() {
 
         if (snap.inPlayer && !prevInPlayerForSub) {
             subYaw = baseYaw;
+            liveSubDist = std::clamp(snap.autoSubDist > 0.1f ? snap.autoSubDist : snap.subDist, 0.48f, 3.80f);
         }
         prevInPlayerForSub = snap.inPlayer;
         if (snap.inPlayer) {
             subYaw = prism::stepSubtitleFollowYaw(subYaw, headYaw, baseYaw, snap.subFollow != 0, (float)dtSec);
+            if (snap.subFocusMode == prism::kSubFocusAuto) {
+                float targetD = (snap.autoSubDist > 0.1f) ? snap.autoSubDist : snap.subDist;
+                liveSubDist = prism::stepSubtitleDepth(liveSubDist, targetD, true, (float)dtSec);
+            } else if (snap.subFocusMode == prism::kSubFocusManual) {
+                liveSubDist = prism::stepSubtitleDepth(liveSubDist, snap.subDist, false, (float)dtSec);
+            }
         }
 
         auto subQuadLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
@@ -1762,30 +1890,36 @@ static void xrThreadMain() {
         if (frameState.shouldRender && snap.inPlayer && snap.subEnabled && subHasVisibleFrame && subSwapchain != XR_NULL_HANDLE) {
             const float aspect = (float)kSubPxH / (float)kSubPxW;
             const float scaleClamped = std::clamp(snap.subScale, 0.65f, 1.6f);
+            const XrEyeVisibility subEyeVis =
+                (snap.subFocusMode == prism::kSubFocusSingleEye && (snap.stereo != 0 || snap.proj == 1 || snap.proj == 2))
+                    ? XR_EYE_VISIBILITY_RIGHT
+                    : XR_EYE_VISIBILITY_BOTH;
             if (snap.proj == 1 || snap.proj == 2) {
-                float dist = std::clamp(snap.subDist, 0.50f, 4.50f);
+                float dist = (snap.subFocusMode == prism::kSubFocusSingleEye)
+                    ? 1.60f
+                    : std::clamp(liveSubDist, 0.48f, 4.50f);
                 float pitchTot = std::clamp(snap.pitchDeg + snap.subHeightDeg, -78.0f, 75.0f);
                 XrQuaternionf qSubYaw = qFromAxisAngle({0, 1, 0}, subYaw);
                 XrQuaternionf qSubPitch = qFromAxisAngle({1, 0, 0}, pitchTot * kPi / 180.0f);
                 XrQuaternionf qSubOrient = qMul(qSubYaw, qSubPitch);
                 if (hasCylinderExt) {
-                    subCylLayer.next = videoNext;
+                    subCylLayer.next = subNext;
                     subCylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     subCylLayer.space = localSpace;
-                    subCylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    subCylLayer.eyeVisibility = subEyeVis;
                     subCylLayer.subImage.swapchain = subSwapchain;
                     subCylLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
                     subCylLayer.subImage.imageArrayIndex = 0;
                     subCylLayer.pose = {qSubOrient, {headPos.x, headPos.y, headPos.z}};
                     subCylLayer.radius = dist;
-                    subCylLayer.centralAngle = std::clamp(0.60f * scaleClamped, 0.30f, 1.05f);
+                    subCylLayer.centralAngle = std::clamp(0.58f * scaleClamped, 0.30f, 1.05f);
                     subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
                     pushLayer((const XrCompositionLayerBaseHeader*)&subCylLayer);
                 } else {
-                    subQuadLayer.next = videoNext;
+                    subQuadLayer.next = subNext;
                     subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                     subQuadLayer.space = localSpace;
-                    subQuadLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    subQuadLayer.eyeVisibility = subEyeVis;
                     subQuadLayer.subImage.swapchain = subSwapchain;
                     subQuadLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
                     subQuadLayer.subImage.imageArrayIndex = 0;
@@ -1795,17 +1929,17 @@ static void xrThreadMain() {
                         headPos.y + subDir.y * dist,
                         headPos.z + subDir.z * dist
                     }};
-                    float subW = dist * 0.66f * scaleClamped;
+                    float subW = dist * 0.64f * scaleClamped;
                     subQuadLayer.size = {subW, subW * aspect};
                     pushLayer((const XrCompositionLayerBaseHeader*)&subQuadLayer);
                 }
             } else if (usedCurvedCinema && hasCylinderExt) {
                 float pitchOff = std::clamp(snap.pitchDeg + (snap.subHeightDeg + 4.0f) * 0.55f, -72.0f, 70.0f);
                 XrQuaternionf qSubOrient = qMul(lastVidYaw, qFromAxisAngle({1, 0, 0}, pitchOff * kPi / 180.0f));
-                subCylLayer.next = videoNext;
+                subCylLayer.next = subNext;
                 subCylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 subCylLayer.space = localSpace;
-                subCylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                subCylLayer.eyeVisibility = subEyeVis;
                 subCylLayer.subImage.swapchain = subSwapchain;
                 subCylLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
                 subCylLayer.subImage.imageArrayIndex = 0;
@@ -1815,10 +1949,10 @@ static void xrThreadMain() {
                 subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
                 pushLayer((const XrCompositionLayerBaseHeader*)&subCylLayer);
             } else if (lastFlatW > 0.1f && lastFlatH > 0.1f) {
-                subQuadLayer.next = videoNext;
+                subQuadLayer.next = subNext;
                 subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
                 subQuadLayer.space = localSpace;
-                subQuadLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                subQuadLayer.eyeVisibility = subEyeVis;
                 subQuadLayer.subImage.swapchain = subSwapchain;
                 subQuadLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
                 subQuadLayer.subImage.imageArrayIndex = 0;
@@ -1842,6 +1976,7 @@ static void xrThreadMain() {
 
         auto uiLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
         if (frameState.shouldRender && uiLayerVisible && uiHasFrame && uiSwapchain != XR_NULL_HANDLE) {
+            uiLayer.next = uiNext;
             uiLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
             uiLayer.space = localSpace;
             uiLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -1925,6 +2060,9 @@ static void xrThreadMain() {
     }
 
     prism_invar_shutdown();
+    destroySrSwapchain();
+    fsr.destroy();
+    if (srMatArr) env->DeleteLocalRef(srMatArr);
     env->CallVoidMethod(g_activity, g_mSurfaceDestroyed);
     if (!uiFbos.empty()) glDeleteFramebuffers((GLsizei)uiFbos.size(), uiFbos.data());
     if (!dotFbos.empty()) glDeleteFramebuffers((GLsizei)dotFbos.size(), dotFbos.data());
@@ -1977,6 +2115,8 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeStart(JNIEnv* e
     g_mCtrlAction = env->GetMethodID(cls, "onControllerAction", "(ID)V");
     g_mActualHz = env->GetMethodID(cls, "onActualHzChanged", "(I)V");
     g_mCompOverrun = env->GetMethodID(cls, "onCompositorOverrun", "(I)V");
+    g_mSrOesReady = env->GetMethodID(cls, "onSrOesTextureReady", "(I)V");
+    g_mUpdateSrTex = env->GetMethodID(cls, "updateSrTexImage", "([F)Z");
     g_xrThread = std::thread(xrThreadMain);
 }
 
@@ -2102,11 +2242,25 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetVisionConfig
     g_shared.scalarDirty = true;
 }
 
+JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSuperResConfig(
+    JNIEnv*, jobject, jint mode, jboolean gpuActive, jfloat sharpness) {
+    std::lock_guard<std::mutex> lk(g_sharedMu);
+    g_shared.superResMode = std::clamp((int)mode, 0, 2);
+    g_shared.srGpuActive = (gpuActive == JNI_TRUE);
+    g_shared.srSharpness = std::clamp((float)sharpness, 0.0f, 1.5f);
+    g_shared.scalarDirty = true;
+}
+
+JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeMarkSrFrameAvailable(JNIEnv*, jobject) {
+    g_srFrameReady.store(true);
+}
+
 JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSubtitleConfig(
     JNIEnv*, jobject,
     jboolean enabled, jint trackIdx, jfloat dist, jfloat heightDeg,
     jfloat scale, jfloat offsetSec, jint jobProgress, jboolean aiReady,
-    jint langMode, jboolean isEn, jint subStyle, jint subFollow) {
+    jint langMode, jboolean isEn, jint subStyle, jint subFollow,
+    jint subFocusMode, jfloat autoSubDist) {
     std::lock_guard<std::mutex> lk(g_sharedMu);
     g_shared.subEnabled = (enabled == JNI_TRUE);
     g_shared.subTrackIdx = trackIdx;
@@ -2120,6 +2274,8 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSubtitleConf
     g_shared.isEn = (isEn == JNI_TRUE);
     g_shared.subStyle = std::clamp((int)subStyle, 0, 2);
     g_shared.subFollow = (subFollow != 0) ? 1 : 0;
+    g_shared.subFocusMode = std::clamp((int)subFocusMode, 0, 2);
+    g_shared.autoSubDist = std::clamp((float)autoSubDist, 0.0f, 4.5f);
     g_shared.scalarDirty = true;
 }
 

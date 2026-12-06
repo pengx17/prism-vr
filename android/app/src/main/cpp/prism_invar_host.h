@@ -31,7 +31,7 @@ int prism_invar_render_into(JNIEnv* env, GLuint fbo, int px_w, int px_h, double 
 void prism_invar_pointer(int32_t kind, double x, double y, int32_t button);
 void prism_invar_wheel(double x, double y, double dx, double dy, int32_t phase);
 
-#define PRISM_SCALAR_COUNT 38
+#define PRISM_SCALAR_COUNT 41
 
 void prism_invar_set_snapshot_scalars(const double vals[PRISM_SCALAR_COUNT]);
 void prism_invar_set_snapshot_text(int32_t slot, const char* utf8);

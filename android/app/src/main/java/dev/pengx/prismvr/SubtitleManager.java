@@ -53,6 +53,16 @@ public final class SubtitleManager {
         }
     }
 
+    public static final class DepthPoint {
+        public final long timeMs;
+        public final float distM;
+
+        public DepthPoint(long timeMs, float distM) {
+            this.timeMs = timeMs;
+            this.distM = distM;
+        }
+    }
+
     public interface Listener {
         void onSubtitleStateChanged();
     }
@@ -60,6 +70,7 @@ public final class SubtitleManager {
     private final MediaApiClient api;
     private final Listener listener;
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
+    private final ExecutorService depthPool = Executors.newSingleThreadExecutor();
 
     private volatile String curRoot = "";
     private volatile String curPartPath = "";
@@ -72,6 +83,10 @@ public final class SubtitleManager {
     private volatile List<SubCue> cues = Collections.emptyList();
     private volatile long loadedRev = -1L;
     private volatile String loadedTrackId = "";
+
+    private volatile List<DepthPoint> depthPoints = Collections.emptyList();
+    private volatile boolean depthReady = false;
+    private volatile int curDepthStereo = 0;
 
     private volatile boolean jobRunning = false;
     private volatile int jobProgress = -1;
@@ -93,6 +108,9 @@ public final class SubtitleManager {
         cues = Collections.emptyList();
         loadedRev = -1L;
         loadedTrackId = "";
+        depthPoints = Collections.emptyList();
+        depthReady = false;
+        curDepthStereo = 0;
         jobRunning = false;
         jobProgress = -1;
         jobMessage = "";
@@ -115,22 +133,52 @@ public final class SubtitleManager {
             cues = Collections.emptyList();
             loadedRev = -1L;
             loadedTrackId = "";
+            depthPoints = Collections.emptyList();
+            depthReady = false;
+            curDepthStereo = 0;
         }
         final long gen = sessionGen;
         pool.execute(() -> fetchTracksInternal(gen, rootId, partRelPath, partIndex));
     }
 
+    public void loadDepthCurve(String rootId, String partRelPath, int stereo) {
+        if (rootId == null || partRelPath == null || LocalMediaScanner.LOCAL_ROOT_ID.equals(rootId)) {
+            depthPoints = Collections.emptyList();
+            depthReady = false;
+            curDepthStereo = 0;
+            return;
+        }
+        if (stereo != 1 && stereo != 2) {
+            depthPoints = Collections.emptyList();
+            depthReady = false;
+            curDepthStereo = 0;
+            return;
+        }
+        if (stereo != curDepthStereo) {
+            depthPoints = Collections.emptyList();
+            depthReady = false;
+            curDepthStereo = stereo;
+        }
+        if (depthReady && !depthPoints.isEmpty()) return;
+        final long gen = sessionGen;
+        depthPool.execute(() -> fetchDepthInternal(gen, rootId, partRelPath, stereo));
+    }
+
     public void pollIfNeeded() {
         if (curRoot.isEmpty() || curPartPath.isEmpty()) return;
+        final long gen = sessionGen;
+        final String r = curRoot;
+        final String p = curPartPath;
+        final int idx = curPartIndex;
+        if (!depthReady && (curDepthStereo == 1 || curDepthStereo == 2)) {
+            final int st = curDepthStereo;
+            depthPool.execute(() -> fetchDepthInternal(gen, r, p, st));
+        }
         boolean needPoll = jobRunning;
         if (!needPoll && selectedTrackIdx >= 0 && selectedTrackIdx < tracks.size()) {
             needPoll = !tracks.get(selectedTrackIdx).complete;
         }
         if (!needPoll) return;
-        final long gen = sessionGen;
-        final String r = curRoot;
-        final String p = curPartPath;
-        final int idx = curPartIndex;
         pool.execute(() -> fetchTracksInternal(gen, r, p, idx));
     }
 
@@ -236,6 +284,65 @@ public final class SubtitleManager {
             }
         }
         return null;
+    }
+
+    public float findDepthAt(long posMs) {
+        List<DepthPoint> list = depthPoints;
+        if (list.isEmpty()) return -1.0f;
+        if (posMs <= list.get(0).timeMs) return list.get(0).distM;
+        int last = list.size() - 1;
+        if (posMs >= list.get(last).timeMs) return list.get(last).distM;
+        int lo = 0;
+        int hi = last;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (list.get(mid).timeMs <= posMs) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        int i0 = Math.max(0, hi);
+        int i1 = Math.min(last, i0 + 1);
+        DepthPoint p0 = list.get(i0);
+        DepthPoint p1 = list.get(i1);
+        long span = p1.timeMs - p0.timeMs;
+        if (span <= 0L) return p0.distM;
+        float frac = (float) (posMs - p0.timeMs) / (float) span;
+        return p0.distM + (p1.distM - p0.distM) * frac;
+    }
+
+    private void fetchDepthInternal(long gen, String rootId, String partPath, int stereo) {
+        try {
+            String base = api.getBaseUrl();
+            if (base == null || base.isEmpty()) return;
+            String url = base + "/api/subs/depth?root=" + enc(rootId) + "&path=" + enc(partPath) + "&stereo=" + stereo;
+            String resp = httpJson("GET", url, null, 8000);
+            if (resp == null || gen != sessionGen || stereo != curDepthStereo) return;
+            JSONObject obj = new JSONObject(resp);
+            boolean ready = obj.optBoolean("ready", false);
+            JSONArray arr = obj.optJSONArray("points");
+            List<DepthPoint> parsed = new ArrayList<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject pt = arr.optJSONObject(i);
+                    if (pt == null) continue;
+                    long t = pt.optLong("t", -1L);
+                    float d = (float) pt.optDouble("d", 0.0);
+                    if (t >= 0L && d >= 0.3f && d <= 4.5f) {
+                        parsed.add(new DepthPoint(t, d));
+                    }
+                }
+            }
+            if (gen == sessionGen && stereo == curDepthStereo) {
+                if (!parsed.isEmpty()) {
+                    depthPoints = parsed;
+                }
+                depthReady = ready;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "fetchDepth err: " + e.getMessage());
+        }
     }
 
     public int getSelectedTrackIdx() { return selectedTrackIdx; }

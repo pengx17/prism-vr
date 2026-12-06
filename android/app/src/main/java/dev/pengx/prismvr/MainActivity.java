@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -84,6 +85,8 @@ public class MainActivity extends Activity {
             int seatPreset,
             boolean softEdge
     );
+    private native void nativeSetSuperResConfig(int mode, boolean gpuActive, float sharpness);
+    private native void nativeMarkSrFrameAvailable();
     private native void nativeSetSubtitleConfig(
             boolean enabled,
             int trackIdx,
@@ -96,7 +99,9 @@ public class MainActivity extends Activity {
             int langMode,
             boolean isEn,
             int subStyle,
-            int subFollow
+            int subFollow,
+            int subFocusMode,
+            float autoSubDist
     );
     private native void nativeUpdateSubtitleBitmap(byte[] rgbaBytes, int w, int h, boolean visible);
     private native void nativeSetPopover(boolean open);
@@ -119,6 +124,12 @@ public class MainActivity extends Activity {
 
     private ExoPlayer player;
     private Surface videoSurface;
+    private final Object srTexLock = new Object();
+    private SurfaceTexture srSurfaceTexture;
+    private Surface srSurface;
+    private boolean usingSrSurface = false;
+    private int curVideoW = 0;
+    private int curVideoH = 0;
 
     private static final String ALL_ROOT_ID = "all";
     private static final String RECENT_ROOT_ID = "recent";
@@ -180,6 +191,9 @@ public class MainActivity extends Activity {
     private float curSubOffsetSec = 0.0f;
     private int curSubStyle = SubtitleRenderer.STYLE_CLEAN;
     private int curSubFollow = 1;
+    private int curSubFocusMode = 0;
+    private float lastAutoSubDist = -1.0f;
+    private int curSuperRes = 1;
     private int curEnvMode = 0;
     private float curImmersion = 0.78f;
     private boolean curCinemaCurved = true;
@@ -245,6 +259,8 @@ public class MainActivity extends Activity {
         curSubOffsetSec = uiPrefs.getFloat("sub_offset_sec", 0.0f);
         curSubStyle = Math.max(0, Math.min(2, uiPrefs.getInt("sub_style", SubtitleRenderer.STYLE_CLEAN)));
         curSubFollow = uiPrefs.getInt("sub_follow", 1) != 0 ? 1 : 0;
+        curSubFocusMode = Math.max(0, Math.min(2, uiPrefs.getInt("sub_focus_mode", 0)));
+        curSuperRes = Math.max(0, Math.min(2, uiPrefs.getInt("super_res_mode", 1)));
         curEnvMode = Math.max(0, Math.min(2, uiPrefs.getInt("env_mode", 0)));
         curImmersion = Math.max(0.0f, Math.min(1.0f, uiPrefs.getFloat("immersion", 0.78f)));
         curCinemaCurved = uiPrefs.getBoolean("cinema_curved", true);
@@ -287,10 +303,13 @@ public class MainActivity extends Activity {
             public void onVideoSizeChanged(VideoSize videoSize) {
                 Log.i(TAG, "videoSize=" + videoSize.width + "x" + videoSize.height + " proj=" + curProj + " stereo=" + curStereo);
                 if (videoSize.width > 0 && videoSize.height > 0) {
+                    curVideoW = videoSize.width;
+                    curVideoH = videoSize.height;
                     nativeSetVideoSize(videoSize.width, videoSize.height);
                     if (curProjAuto && activeEntry != null) {
                         applyAutoProjection(activeEntry, videoSize.width, videoSize.height);
                     }
+                    updateActiveVideoSurface(false);
                 }
             }
 
@@ -361,6 +380,7 @@ public class MainActivity extends Activity {
 
         nativeStart(this);
         nativeSetHzMode(curHzMode);
+        nativeSetSuperResConfig(curSuperRes, false, 0.25f);
         pushPlaybackConfig();
         pushVisionConfig();
         pushSubtitleConfig();
@@ -489,6 +509,16 @@ public class MainActivity extends Activity {
                 rebuildRoots();
                 pushSubtitleConfig();
                 pushAllUiState();
+            } else if ("set_sr".equals(op) && p.length >= 2) {
+                curSuperRes = Math.max(0, Math.min(2, Integer.parseInt(p[1])));
+                saveUiPrefs();
+                updateActiveVideoSurface(false);
+                pushAllUiState();
+            } else if ("set_sub_focus".equals(op) && p.length >= 2) {
+                curSubFocusMode = Math.max(0, Math.min(2, Integer.parseInt(p[1])));
+                saveUiPrefs();
+                pushSubtitleConfig();
+                pushAllUiState();
             } else if ("sub_gen".equals(op)) {
                 if (inPlayer && player != null && subManager != null) {
                     subManager.triggerGenerate(Math.max(0L, player.getCurrentPosition()));
@@ -580,17 +610,82 @@ public class MainActivity extends Activity {
     public void onVideoSurfaceCreated(Surface surface) {
         mainHandler.post(() -> {
             videoSurface = surface;
-            if (player != null) {
-                player.setVideoSurface(surface);
-            }
+            updateActiveVideoSurface(true);
         });
+    }
+
+    public void onSrOesTextureReady(int texId) {
+        synchronized (srTexLock) {
+            if (srSurface != null) {
+                srSurface.release();
+                srSurface = null;
+            }
+            if (srSurfaceTexture != null) {
+                srSurfaceTexture.release();
+                srSurfaceTexture = null;
+            }
+            SurfaceTexture st = new SurfaceTexture(texId);
+            st.setOnFrameAvailableListener(surfaceTexture -> nativeMarkSrFrameAvailable());
+            srSurfaceTexture = st;
+            srSurface = new Surface(st);
+        }
+        mainHandler.post(() -> updateActiveVideoSurface(false));
+    }
+
+    public boolean updateSrTexImage(float[] mat16) {
+        synchronized (srTexLock) {
+            if (srSurfaceTexture == null) return false;
+            try {
+                srSurfaceTexture.updateTexImage();
+                srSurfaceTexture.getTransformMatrix(mat16);
+                return true;
+            } catch (Throwable t) {
+                Log.w(TAG, "updateSrTexImage err: " + t.getMessage());
+                return false;
+            }
+        }
+    }
+
+    private void updateActiveVideoSurface(boolean forceAttach) {
+        Surface localSr;
+        synchronized (srTexLock) {
+            localSr = srSurface;
+        }
+        boolean wantSr = (curSuperRes == 2)
+                && curVideoW > 0 && curVideoH > 0
+                && curVideoW <= 4096 && curVideoH <= 2160
+                && localSr != null;
+        Surface target = wantSr ? localSr : videoSurface;
+        boolean changed = (wantSr != usingSrSurface);
+        if (player != null && target != null && (forceAttach || changed)) {
+            player.setVideoSurface(target);
+            if (changed) {
+                Log.i(TAG, "SR surface switch: gpuFsr=" + wantSr + " video=" + curVideoW + "x" + curVideoH);
+            }
+        }
+        usingSrSurface = wantSr;
+        nativeSetSuperResConfig(curSuperRes, wantSr, 0.25f);
+        if (changed) {
+            pushAllUiState();
+        }
     }
 
     public void onVideoSurfaceDestroyed() {
         mainHandler.post(() -> {
             videoSurface = null;
+            usingSrSurface = false;
             if (player != null) {
                 player.setVideoSurface(null);
+            }
+            synchronized (srTexLock) {
+                if (srSurface != null) {
+                    srSurface.release();
+                    srSurface = null;
+                }
+                if (srSurfaceTexture != null) {
+                    srSurfaceTexture.release();
+                    srSurfaceTexture = null;
+                }
             }
         });
     }
@@ -655,13 +750,16 @@ public class MainActivity extends Activity {
             if (a < 0) {
                 curProjAuto = true;
                 if (activeEntry != null) {
-                    applyAutoProjection(activeEntry, activeEntry.width, activeEntry.height);
+                    applyAutoProjection(activeEntry, curVideoW > 0 ? curVideoW : activeEntry.width, curVideoH > 0 ? curVideoH : activeEntry.height);
                 }
             } else {
                 curProjAuto = false;
                 curProj = a / 16;
                 curStereo = a % 16;
                 pushPlaybackConfig();
+                pushSubtitleConfig();
+                updateActiveVideoSurface(false);
+                loadDepthForCurrentPart();
                 saveCurrentProgress();
             }
         } else if (kind == 6) {
@@ -813,6 +911,16 @@ public class MainActivity extends Activity {
             if (appUpdater != null) appUpdater.checkAsync();
         } else if (kind == 38) {
             if (appUpdater != null) appUpdater.downloadAndInstallAsync();
+        } else if (kind == 39) {
+            curSuperRes = Math.max(0, Math.min(2, a));
+            saveUiPrefs();
+            updateActiveVideoSurface(false);
+            pushAllUiState();
+        } else if (kind == 40) {
+            curSubFocusMode = Math.max(0, Math.min(2, a));
+            saveUiPrefs();
+            pushSubtitleConfig();
+            pushAllUiState();
         }
     }
 
@@ -843,8 +951,17 @@ public class MainActivity extends Activity {
                 curLangMode,
                 isEnglishUi(),
                 curSubStyle,
-                curSubFollow
+                curSubFollow,
+                curSubFocusMode,
+                lastAutoSubDist > 0.1f ? lastAutoSubDist : 0.0f
         );
+    }
+
+    private void loadDepthForCurrentPart() {
+        if (subManager == null || activeEntry == null || !inPlayer) return;
+        if ((curProj == 1 || curProj == 2) && (curStereo == 1 || curStereo == 2)) {
+            subManager.loadDepthCurve(activeEntry.rootId, getCurrentPartRelPath(), curStereo);
+        }
     }
 
     private void clearSubtitleDisplay() {
@@ -865,7 +982,9 @@ public class MainActivity extends Activity {
         if (subManager == null || activeEntry == null || !inPlayer) return;
         int idx = player != null ? player.getCurrentMediaItemIndex() : 0;
         lastSubPartIdx = idx;
+        lastAutoSubDist = -1.0f;
         subManager.loadForPart(activeEntry.rootId, getCurrentPartRelPath(), idx);
+        loadDepthForCurrentPart();
     }
 
     private void updateActiveSubtitleFrame() {
@@ -873,7 +992,15 @@ public class MainActivity extends Activity {
             if (!lastRenderedSubKey.isEmpty()) clearSubtitleDisplay();
             return;
         }
-        long posMs = Math.max(0L, player.getCurrentPosition()) + Math.round(curSubOffsetSec * 1000.0);
+        long rawPosMs = Math.max(0L, player.getCurrentPosition());
+        if (curSubFocusMode == 0 && (curProj == 1 || curProj == 2)) {
+            float d = subManager.findDepthAt(rawPosMs);
+            if (d > 0.1f && Math.abs(d - lastAutoSubDist) > 0.02f) {
+                lastAutoSubDist = d;
+                pushSubtitleConfig();
+            }
+        }
+        long posMs = rawPosMs + Math.round(curSubOffsetSec * 1000.0);
         SubtitleManager.SubCue cue = subManager.findCueAt(posMs);
         if (cue == null) {
             if (!lastRenderedSubKey.isEmpty()) clearSubtitleDisplay();
@@ -906,6 +1033,8 @@ public class MainActivity extends Activity {
                 .putFloat("sub_offset_sec", curSubOffsetSec)
                 .putInt("sub_style", curSubStyle)
                 .putInt("sub_follow", curSubFollow)
+                .putInt("sub_focus_mode", curSubFocusMode)
+                .putInt("super_res_mode", curSuperRes)
                 .putInt("env_mode", curEnvMode)
                 .putFloat("immersion", curImmersion)
                 .putBoolean("cinema_curved", curCinemaCurved)
@@ -1239,6 +1368,8 @@ public class MainActivity extends Activity {
                 ? (int) Math.max(1L, Math.round((e.size * 8.0) / e.durationSec / 1_000_000.0))
                 : 0;
         stutter.updateRates(videoBitrateMbps, isLocal ? 9999 : netBandwidthMbps);
+        curVideoW = e.width;
+        curVideoH = e.height;
         nativeSetVideoSize(e.width, e.height);
 
         long now = SystemClock.elapsedRealtime();
@@ -1264,7 +1395,7 @@ public class MainActivity extends Activity {
         player.stop();
         player.clearMediaItems();
         player.setMediaItems(playlist);
-        if (videoSurface != null) player.setVideoSurface(videoSurface);
+        updateActiveVideoSurface(true);
 
         double startSec = resumeSec > 10.0 ? resumeSec : (e.progressMs > 10_000L ? e.progressMs / 1000.0 : 0.0);
         if (e.durationSec > 30.0 && startSec >= e.durationSec - 15.0) {
@@ -1385,6 +1516,7 @@ public class MainActivity extends Activity {
         curStereo = ps[1];
         pushPlaybackConfig();
         pushSubtitleConfig();
+        loadDepthForCurrentPart();
     }
 
     private void pushPlaybackConfig() {
@@ -1538,17 +1670,20 @@ public class MainActivity extends Activity {
         long bufSec = Math.max(0L, (player.getBufferedPosition() - player.getCurrentPosition()) / 1000L);
         String br = videoBitrateMbps > 0 ? (videoBitrateMbps + " Mbps") : "--";
         boolean en = isEnglishUi();
+        String srTag = usingSrSurface
+                ? "FSR1"
+                : (curSuperRes == 0 ? (en ? "SR Off" : "超分关") : (en ? "HW Sharp" : "硬件超清"));
         if (activeEntry != null && LocalMediaScanner.LOCAL_ROOT_ID.equals(activeEntry.rootId)) {
             return String.format(Locale.US,
-                    en ? "Bitrate %s  ·  On Quest  ·  Buffer %d s  ·  Drops %d  ·  %d Hz"
-                       : "码率 %s  ·  本机存储  ·  缓冲 %d s  ·  掉帧 %d  ·  %d Hz",
-                    br, bufSec, totalDroppedFrames, actualHz);
+                    en ? "Bitrate %s  ·  On Quest  ·  Buffer %d s  ·  Drops %d  ·  %d Hz  ·  %s"
+                       : "码率 %s  ·  本机存储  ·  缓冲 %d s  ·  掉帧 %d  ·  %d Hz  ·  %s",
+                    br, bufSec, totalDroppedFrames, actualHz, srTag);
         }
         String bw = netBandwidthMbps > 0 ? (netBandwidthMbps + " Mbps") : "--";
         return String.format(Locale.US,
-                en ? "Bitrate %s  ·  Net %s  ·  Buffer %d s  ·  Drops %d  ·  %d Hz"
-                   : "码率 %s  ·  网速 %s  ·  缓冲 %d s  ·  掉帧 %d  ·  %d Hz",
-                br, bw, bufSec, totalDroppedFrames, actualHz);
+                en ? "Bitrate %s  ·  Net %s  ·  Buffer %d s  ·  Drops %d  ·  %d Hz  ·  %s"
+                   : "码率 %s  ·  网速 %s  ·  缓冲 %d s  ·  掉帧 %d  ·  %d Hz  ·  %s",
+                br, bw, bufSec, totalDroppedFrames, actualHz, srTag);
     }
 
     private String serializeRoots() {

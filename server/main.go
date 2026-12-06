@@ -102,6 +102,8 @@ type Server struct {
 	scrubSem   chan struct{}
 	scrubCache *scrubLRU
 	spatialMu  sync.Mutex
+	depthMu    sync.Mutex
+	depthJobs  map[string]*depthJob
 
 	metaSaveMu    sync.Mutex
 	metaSaveTimer *time.Timer
@@ -1268,6 +1270,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/subs/cues", s.handleSubsCues)
 	mux.HandleFunc("/api/subs/generate", s.handleSubsGenerate)
 	mux.HandleFunc("/api/subs/job", s.handleSubsJob)
+	mux.HandleFunc("/api/subs/depth", s.handleSubsDepth)
 	mux.HandleFunc("/api/network-sources", s.handleNetworkSources)
 	mux.HandleFunc("/api/admin/status", s.handleAdminStatus)
 	mux.HandleFunc("/api/admin/roots", s.handleAdminRoots)
