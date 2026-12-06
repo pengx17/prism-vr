@@ -708,6 +708,7 @@ static void xrThreadMain() {
 
     float currentHz = 90.0f;
     float lastNotifiedPitch = 0.0f;
+    float lastNotifiedDist = 2.4f;
     double prevFrameSec = monotonicSec();
     double overrunWindowStart = prevFrameSec;
     int overrunCount = 0;
@@ -1081,6 +1082,21 @@ static void xrThreadMain() {
                 env->CallVoidMethod(g_activity, g_mCtrlAction, 21, (jdouble)nextPitch);
             }
         }
+        if (std::fabs(act.videoDistDelta) > 1e-4f) {
+            float nextDist = 2.4f;
+            {
+                std::lock_guard<std::mutex> lk(g_sharedMu);
+                g_shared.distance = std::clamp(g_shared.distance + act.videoDistDelta, 1.0f, 4.5f);
+                g_shared.scalarDirty = true;
+                nextDist = g_shared.distance;
+            }
+            snap.distance = nextDist;
+            snap.scalarDirty = true;
+            if (std::fabs(nextDist - lastNotifiedDist) >= 0.05f) {
+                lastNotifiedDist = nextDist;
+                env->CallVoidMethod(g_activity, g_mCtrlAction, 22, (jdouble)nextDist);
+            }
+        }
         if (act.grabDragActive) {
             int ah = static_cast<int>(ctrl.activeHand);
             Vec3 d = aimDirPerHand[ah];
@@ -1374,8 +1390,15 @@ static void xrThreadMain() {
                     eq.subImage.swapchain = videoSwapchain;
                     eq.subImage.imageRect = rect;
                     eq.subImage.imageArrayIndex = 0;
-                    eq.pose = {qVidOrient, {0, 0, 0}};
-                    eq.radius = 0.0f;
+                    constexpr float kDomeRadius = 5.0f;
+                    float zOffset = std::clamp((snap.distance - 2.4f) * 1.35f, -2.5f, 2.8f);
+                    Vec3 dir = qRotate(qVidOrient, {0, 0, -1});
+                    eq.pose = {qVidOrient, {
+                        headPos.x + dir.x * zOffset,
+                        headPos.y + dir.y * zOffset,
+                        headPos.z + dir.z * zOffset
+                    }};
+                    eq.radius = kDomeRadius;
                     eq.centralHorizontalAngle = (snap.proj == 1) ? kPi : (2.0f * kPi);
                     eq.upperVerticalAngle = kPi * 0.5f;
                     eq.lowerVerticalAngle = -kPi * 0.5f;
@@ -1402,9 +1425,10 @@ static void xrThreadMain() {
                     if (snap.stereo == 1 && ar > 2.4f) ar *= 0.5f;
                     if (snap.stereo == 2 && ar < 1.2f) ar *= 2.0f;
                     ar = std::clamp(ar, 0.5f, 3.0f);
-                    float quadW = snap.distance * 1.45f;
+                    constexpr float kFlatBaseDist = 2.4f;
+                    float quadW = kFlatBaseDist * 1.45f;
                     float quadH = quadW / ar;
-                    float maxH = snap.distance * 1.25f;
+                    float maxH = kFlatBaseDist * 1.25f;
                     if (quadH > maxH) {
                         quadH = maxH;
                         quadW = quadH * ar;

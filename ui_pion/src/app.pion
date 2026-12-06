@@ -1386,7 +1386,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
 
       <ui::Row align={.Middle} rigid>
         <ui::Box width={132.0}>
-          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "2D 巨幕距离", "2D Screen Dist")} lines={1} />
+          <ui::Text size={14.0} weight={500} color={c_ink} text_by=>{tr(st.is_en.get(), "画面远近", "View Distance")} lines={1} />
         </ui::Box>
         <ui::Box grow={1.0} ref_view={fn(ds : view::View) -> Unit {
           mount_slider(
@@ -1396,7 +1396,7 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
               st.distance.set(v)
               cmd_set_distance(v)
             },
-            1.2,
+            1.0,
             4.5,
             0.1,
           )
@@ -1404,7 +1404,25 @@ fn render_settings_view(parent : view::View, st : PrismState) -> Unit {
         <ui::Row width={48.0} along={.End} rigid>
           <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.distance.get())} lines={1} />
         </ui::Row>
-        <ui::Box width={58.0} />
+        <ui::Box width={10.0} />
+        <ui::Box
+          width={48.0}
+          height={28.0}
+          radius={14.0}
+          center
+          on_press=>{
+            st.distance.set(2.4)
+            cmd_set_distance(2.4)
+          }
+          ref_view={fn(rb : view::View) -> Unit {
+            let _ = motion::press_feel(rb, size=(48.0, 28.0))
+            let _ = rb.ground(view::Live::By(fn() {
+              if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
+            }))
+          }}
+        >
+          <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
+        </ui::Box>
       </ui::Row>
 
       <ui::Row align={.Middle} rigid>
@@ -2279,30 +2297,46 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     </ui::Box>
                   </ui::Row>
 
-                  <ui::Show when={fn() { st.proj.get() == 0 }} at_once>
-                    <ui::Row align={.Middle} rigid>
-                      <ui::Box width={72.0}>
-                        <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "距离", "Dist")} />
-                      </ui::Box>
-                      <ui::Box grow={1.0} ref_view={fn(ds : view::View) -> Unit {
-                        mount_slider(
-                          ds,
-                          fn() { st.distance.get() },
-                          fn(v : Double) -> Unit {
-                            st.distance.set(v)
-                            cmd_set_distance(v)
-                          },
-                          1.2,
-                          4.5,
-                          0.1,
-                        )
-                      }} />
-                      <ui::Row width={44.0} along={.End} rigid>
-                        <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.distance.get())} lines={1} />
-                      </ui::Row>
-                      <ui::Box width={54.0} />
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={72.0}>
+                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "远近", "Dist")} />
+                    </ui::Box>
+                    <ui::Box grow={1.0} ref_view={fn(ds : view::View) -> Unit {
+                      mount_slider(
+                        ds,
+                        fn() { st.distance.get() },
+                        fn(v : Double) -> Unit {
+                          st.distance.set(v)
+                          cmd_set_distance(v)
+                        },
+                        1.0,
+                        4.5,
+                        0.1,
+                      )
+                    }} />
+                    <ui::Row width={44.0} along={.End} rigid>
+                      <ui::Text size={13.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.distance.get())} lines={1} />
                     </ui::Row>
-                  </ui::Show>
+                    <ui::Box width={10.0} />
+                    <ui::Box
+                      width={44.0}
+                      height={26.0}
+                      radius={13.0}
+                      center
+                      on_press=>{
+                        st.distance.set(2.4)
+                        cmd_set_distance(2.4)
+                      }
+                      ref_view={fn(rb : view::View) -> Unit {
+                        let _ = motion::press_feel(rb, size=(44.0, 26.0))
+                        let _ = rb.ground(view::Live::By(fn() {
+                          if rb.pointed_in() { c_fill_22 } else { c_fill_12 }
+                        }))
+                      }}
+                    >
+                      <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
+                    </ui::Box>
+                  </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
                     <ui::Box width={72.0}>

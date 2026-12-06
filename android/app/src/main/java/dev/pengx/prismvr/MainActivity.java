@@ -439,6 +439,11 @@ public class MainActivity extends Activity {
                 curForceMono = Integer.parseInt(p[1]) != 0;
                 pushPlaybackConfig();
                 pushAllUiState();
+            } else if ("set_dist".equals(op) && p.length >= 2) {
+                curDistance = Math.max(1.0f, Math.min(4.5f, Float.parseFloat(p[1])));
+                saveUiPrefs();
+                pushPlaybackConfig();
+                pushAllUiState();
             } else if ("set_lang".equals(op) && p.length >= 2) {
                 curLangMode = Integer.parseInt(p[1]);
                 saveUiPrefs();
@@ -576,6 +581,9 @@ public class MainActivity extends Activity {
                 navigateUpInLibrary();
             } else if (kind == 21) {
                 curPitch = (float) arg;
+            } else if (kind == 22) {
+                curDistance = Math.max(1.0f, Math.min(4.5f, (float) arg));
+                saveUiPrefs();
             }
         });
     }

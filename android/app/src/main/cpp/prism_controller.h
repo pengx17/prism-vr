@@ -61,6 +61,7 @@ struct StepAction {
     bool uiCancel = false;
     bool grabDragActive = false;
     float grabDistDelta = 0.0f;
+    float videoDistDelta = 0.0f;
     float pitchDeltaDeg = 0.0f;
     bool hudJustOpened = false;
     bool hapticLight = false;
@@ -453,11 +454,26 @@ private:
             return;
         }
 
-        handleStickSeek(in, act);
+        if (!(mode == Mode::PlayingBlind && anyGrip && !requireGripRelease)) {
+            handleStickSeek(in, act);
+        }
 
         const HandInput& hi = in.hands[ah];
         if (mode == Mode::PlayingBlind) {
-            if (!scrubActive && !stickDeflected) {
+            bool blindGripHeld = false;
+            if (!requireGripRelease) {
+                for (int h = 0; h < 2; h++) {
+                    const HandInput& cur = in.hands[h];
+                    if (cur.active && cur.grip) {
+                        blindGripHeld = true;
+                        if (std::fabs(cur.stickY) > kScrollDeadzone) {
+                            act.videoDistDelta = cur.stickY * static_cast<float>(in.dtSec) * 1.6f;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (!blindGripHeld && !scrubActive && !stickDeflected) {
                 for (int h = 0; h < 2; h++) {
                     const HandInput& cur = in.hands[h];
                     if (cur.active && std::fabs(cur.stickY) > 0.35f && std::fabs(cur.stickY) > std::fabs(cur.stickX)) {
