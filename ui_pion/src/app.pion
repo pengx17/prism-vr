@@ -1082,6 +1082,8 @@ pub struct PrismState {
   pub sub_offset_sec : signals::Signal[Double]
   pub sub_job_progress : signals::Signal[Int]
   pub sub_ai_ready : signals::Signal[Bool]
+  pub sub_style : signals::Signal[Int]
+  pub sub_follow : signals::Signal[Int]
   pub sub_tracks_raw : signals::Signal[String]
   pub sub_job_msg : signals::Signal[String]
 }
@@ -1561,17 +1563,19 @@ pub fn build_app(root : view::View) -> Unit {
     popover_tab: signals::signal(0),
     sub_enabled: signals::signal(true),
     sub_track_idx: signals::signal(-1),
-    sub_dist: signals::signal(1.35),
+    sub_dist: signals::signal(2.2),
     sub_height_deg: signals::signal(-16.0),
     sub_scale: signals::signal(1.0),
     sub_offset_sec: signals::signal(0.0),
     sub_job_progress: signals::signal(-1),
     sub_ai_ready: signals::signal(false),
+    sub_style: signals::signal(0),
+    sub_follow: signals::signal(1),
     sub_tracks_raw: signals::signal(""),
     sub_job_msg: signals::signal(""),
   }
 
-  let snap = FixedArray::make(30, 0.0)
+  let snap = FixedArray::make(32, 0.0)
   let last_gen = signals::signal(-1)
 
   let _ = ui::on_before_frame(fn() -> Unit {
@@ -1609,6 +1613,8 @@ pub fn build_app(root : view::View) -> Unit {
       set_double_if(st.sub_offset_sec, snap[27])
       set_int_if(st.sub_job_progress, snap[28].to_int())
       set_bool_if(st.sub_ai_ready, snap[29] > 0.5)
+      set_int_if(st.sub_style, snap[30].to_int())
+      set_int_if(st.sub_follow, snap[31].to_int())
 
       set_str_if(st.status_msg, state_text(1))
       let r_raw = state_text(2)
@@ -2208,7 +2214,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 )
             }}
           >
-            <ui::Col width={472.0} pad={18.0} gap={11.0}>
+            <ui::Col width={472.0} pad_x={18.0} pad_y={14.0} gap={9.0}>
               <ui::Row align={.Middle} rigid>
                 <ui::Box ref_view={fn(pt : view::View) -> Unit {
                   mount_segmented_dyn(
@@ -2386,29 +2392,46 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               </ui::Show>
 
               <ui::Show when={fn() { st.popover_tab.get() == 1 }} at_once>
-                <ui::Col gap={10.0}>
-                  <ui::Row align={.Middle} rigid>
-                    <ui::Box width={160.0}>
-                      <ui::Text size={14.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "显示字幕", "Show Subtitles")} lines={1} />
-                    </ui::Box>
-                    <ui::Spacer />
-                    <ui::Box ref_view={fn(stog : view::View) -> Unit {
-                      mount_toggle(stog, st.sub_enabled, fn(v : Bool) -> Unit { cmd_set_sub_enabled(v) })
-                    }} />
-                  </ui::Row>
-
+                <ui::Col gap={7.0}>
                   <ui::Col gap={6.0}>
-                    <ui::Text size={12.0} weight={500} color={c_ink_55} text_by=>{tr(st.is_en.get(), "字幕轨道", "Tracks")} lines={1} />
+                    <ui::Row align={.Middle} rigid>
+                      <ui::Text size={12.5} weight={500} color={c_ink_55} text_by=>{tr(st.is_en.get(), "字幕轨道", "Tracks")} lines={1} />
+                      <ui::Spacer />
+                      <ui::Row align={.Middle} gap={10.0} rigid>
+                        <ui::Show when={fn() { st.sub_job_progress.get() < 0 }} at_once>
+                          <ui::Row
+                            height={26.0}
+                            pad_x={11.0}
+                            radius={13.0}
+                            bg={c_on_white}
+                            align={.Middle}
+                            rigid
+                            on_press=>{ cmd_generate_ai_subs() }
+                            ref_view={fn(gb : view::View) -> Unit {
+                              let _ = motion::press_feel(gb, size=(84.0, 26.0))
+                            }}
+                          >
+                            <ui::Text size={11.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "AI 生成", "AI Gen")} lines={1} />
+                          </ui::Row>
+                        </ui::Show>
+                        <ui::Row align={.Middle} gap={7.0} rigid>
+                          <ui::Text size={12.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "显示", "Show")} lines={1} />
+                          <ui::Box ref_view={fn(stog : view::View) -> Unit {
+                            mount_toggle(stog, st.sub_enabled, fn(v : Bool) -> Unit { cmd_set_sub_enabled(v) })
+                          }} />
+                        </ui::Row>
+                      </ui::Row>
+                    </ui::Row>
                     <ui::Show when={fn() { parse_sub_tracks(st.sub_tracks_raw.get()).length() == 0 }} at_once>
-                      <ui::Text size={12.5} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "暂无外挂或缓存字幕，可点击下方 AI 生成", "No tracks yet. Tap AI Generate below.")} lines={1} />
+                      <ui::Text size={12.0} weight={400} color={c_ink_45} text_by=>{tr(st.is_en.get(), "暂无外挂或缓存字幕，可点击右上角 AI 生成", "No tracks yet. Tap AI Gen above.")} lines={1} />
                     </ui::Show>
                     <ui::Row gap={8.0} rigid ref_view={fn(tr_row : view::View) -> Unit {
                       tr_row.each_of(fn() { parse_sub_tracks(st.sub_tracks_raw.get()) }, fn(slot : view::View, trk : SubTrackItem) -> Unit {
                         <ui::Row
                           in={slot}
-                          height={30.0}
-                          pad_x={11.0}
-                          radius={15.0}
+                          height={28.0}
+                          pad_x={10.0}
+                          radius={14.0}
                           align={.Middle}
                           rigid
                           on_press=>{
@@ -2440,93 +2463,141 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                     }} />
                   </ui::Col>
 
-                  <ui::Row align={.Middle} gap={10.0} rigid>
-                    <ui::Show when={fn() { st.sub_job_progress.get() < 0 }} at_once>
-                      <ui::Row
-                        height={34.0}
-                        pad_x={16.0}
-                        radius={17.0}
-                        bg={c_on_white}
-                        align={.Middle}
-                        rigid
-                        on_press=>{ cmd_generate_ai_subs() }
-                        ref_view={fn(gb : view::View) -> Unit {
-                          let _ = motion::press_feel(gb, size=(150.0, 34.0))
-                        }}
-                      >
-                        <ui::Text size={12.5} weight={600} color={c_on_white_ink} text_by=>{tr(st.is_en.get(), "AI 生成字幕", "Generate AI Subtitles")} lines={1} />
-                      </ui::Row>
-                    </ui::Show>
-
-                    <ui::Show when={fn() { st.sub_job_progress.get() >= 0 }} at_once>
-                      <ui::Row align={.Middle} gap={8.0} grow={1.0} rigid>
-                        <ui::Col grow={1.0} gap={4.0}>
-                          <ui::Text
-                            size={12.0}
-                            weight={500}
-                            color={c_ink_80}
-                            text_by=>{
-                              let msg = st.sub_job_msg.get()
-                              let pct = st.sub_job_progress.get()
-                              if msg.length() > 0 { "\{msg} (\{pct}%)" } else { "AI \{pct}%" }
-                            }
-                            lines={1}
-                          />
-                          <ui::Box height={4.0} radius={2.0} bg={c_track} clip>
-                            <ui::Box
-                              height={4.0}
-                              radius={2.0}
-                              bg={c_track_fill}
-                              ref_view={fn(pf : view::View) -> Unit {
-                                let _ = pf.width(view::Live::By(fn() {
-                                  Some(clamp_d(st.sub_job_progress.get().to_double(), 2.0, 100.0) / 100.0 * 320.0)
-                                }))
-                              }}
+                  <ui::Show when={fn() { st.sub_job_progress.get() >= 0 || st.sub_job_msg.get().length() > 0 }} at_once>
+                    <ui::Row align={.Middle} gap={10.0} rigid>
+                      <ui::Show when={fn() { st.sub_job_progress.get() >= 0 }} at_once>
+                        <ui::Row align={.Middle} gap={8.0} grow={1.0} rigid>
+                          <ui::Col grow={1.0} gap={4.0}>
+                            <ui::Text
+                              size={12.0}
+                              weight={500}
+                              color={c_ink_80}
+                              text_by=>{
+                                let msg = st.sub_job_msg.get()
+                                let pct = st.sub_job_progress.get()
+                                if msg.length() > 0 { "\{msg} (\{pct}%)" } else { "AI \{pct}%" }
+                              }
+                              lines={1}
                             />
+                            <ui::Box height={4.0} radius={2.0} bg={c_track} clip>
+                              <ui::Box
+                                height={4.0}
+                                radius={2.0}
+                                bg={c_track_fill}
+                                ref_view={fn(pf : view::View) -> Unit {
+                                  let _ = pf.width(view::Live::By(fn() {
+                                    Some(clamp_d(st.sub_job_progress.get().to_double(), 2.0, 100.0) / 100.0 * 320.0)
+                                  }))
+                                }}
+                              />
+                            </ui::Box>
+                          </ui::Col>
+                          <ui::Box
+                            height={26.0}
+                            pad_x={11.0}
+                            radius={13.0}
+                            center
+                            on_press=>{ cmd_cancel_ai_subs() }
+                            ref_view={fn(cb : view::View) -> Unit {
+                              let _ = cb.ground(view::Live::By(fn() {
+                                if cb.pointed_in() { c_fill_22 } else { c_fill_12 }
+                              }))
+                            }}
+                          >
+                            <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "取消", "Cancel")} lines={1} />
                           </ui::Box>
-                        </ui::Col>
-                        <ui::Box
-                          height={28.0}
-                          pad_x={12.0}
-                          radius={14.0}
-                          center
-                          on_press=>{ cmd_cancel_ai_subs() }
-                          ref_view={fn(cb : view::View) -> Unit {
-                            let _ = cb.ground(view::Live::By(fn() {
-                              if cb.pointed_in() { c_fill_22 } else { c_fill_12 }
-                            }))
-                          }}
-                        >
-                          <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "取消", "Cancel")} lines={1} />
-                        </ui::Box>
-                      </ui::Row>
-                    </ui::Show>
+                        </ui::Row>
+                      </ui::Show>
 
-                    <ui::Show when={fn() { st.sub_job_progress.get() < 0 && st.sub_job_msg.get().length() > 0 }} at_once>
-                      <ui::Box grow={1.0} clip>
-                        <ui::Text size={11.5} weight={400} color={c_ink_55} text={st.sub_job_msg} lines={1} />
-                      </ui::Box>
-                    </ui::Show>
+                      <ui::Show when={fn() { st.sub_job_progress.get() < 0 && st.sub_job_msg.get().length() > 0 }} at_once>
+                        <ui::Box grow={1.0} clip>
+                          <ui::Text size={11.5} weight={400} color={c_ink_55} text={st.sub_job_msg} lines={1} />
+                        </ui::Box>
+                      </ui::Show>
+                    </ui::Row>
+                  </ui::Show>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "样式", "Style")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(sr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        sr,
+                        ["无底", "柔影", "底托"],
+                        ["Clean", "Scrim", "Pill"],
+                        st.is_en,
+                        fn() { st.sub_style.get() },
+                        fn(i : Int) -> Unit {
+                          st.sub_style.set(i)
+                          cmd_set_sub_style(i)
+                        },
+                        380.0,
+                        30.0,
+                        12.0,
+                      )
+                    }} />
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
-                    <ui::Box width={64.0}>
-                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "深度", "Depth")} />
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "位置", "Pos")} />
+                    </ui::Box>
+                    <ui::Box ref_view={fn(fr : view::View) -> Unit {
+                      mount_segmented_dyn(
+                        fr,
+                        ["随视线", "固定"],
+                        ["Follow", "Fixed"],
+                        st.is_en,
+                        fn() { if st.sub_follow.get() != 0 { 0 } else { 1 } },
+                        fn(i : Int) -> Unit {
+                          let f = if i == 0 { 1 } else { 0 }
+                          st.sub_follow.set(f)
+                          cmd_set_sub_follow(f)
+                        },
+                        380.0,
+                        30.0,
+                        12.0,
+                      )
+                    }} />
+                  </ui::Row>
+
+                  <ui::Row align={.Middle} rigid>
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "深度", "Depth")} />
                     </ui::Box>
                     <ui::Box grow={1.0} ref_view={fn(sd : view::View) -> Unit {
                       mount_slider(sd, fn() { st.sub_dist.get() }, fn(v : Double) -> Unit {
                         st.sub_dist.set(v)
                         cmd_set_sub_dist(v)
-                      }, 0.8, 3.0, 0.05)
+                      }, 1.2, 4.5, 0.05)
                     }} />
-                    <ui::Row width={48.0} along={.End} rigid>
+                    <ui::Row width={46.0} along={.End} rigid>
                       <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_dist(st.sub_dist.get())} lines={1} />
                     </ui::Row>
+                    <ui::Box width={8.0} />
+                    <ui::Box
+                      width={44.0}
+                      height={24.0}
+                      radius={12.0}
+                      center
+                      on_press=>{
+                        st.sub_dist.set(2.2)
+                        cmd_set_sub_dist(2.2)
+                      }
+                      ref_view={fn(db : view::View) -> Unit {
+                        let _ = db.ground(view::Live::By(fn() {
+                          if db.pointed_in() { c_fill_22 } else { c_fill_12 }
+                        }))
+                      }}
+                    >
+                      <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
+                    </ui::Box>
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
-                    <ui::Box width={64.0}>
-                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "高度", "Height")} />
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "高度", "Height")} />
                     </ui::Box>
                     <ui::Box grow={1.0} ref_view={fn(sh : view::View) -> Unit {
                       mount_slider(sh, fn() { st.sub_height_deg.get() }, fn(v : Double) -> Unit {
@@ -2534,14 +2605,15 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_sub_height(v)
                       }, -30.0, 10.0, 1.0)
                     }} />
-                    <ui::Row width={48.0} along={.End} rigid>
+                    <ui::Row width={46.0} along={.End} rigid>
                       <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_pitch(st.sub_height_deg.get())} lines={1} />
                     </ui::Row>
+                    <ui::Box width={52.0} />
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
-                    <ui::Box width={64.0}>
-                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "字号", "Size")} />
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "字号", "Size")} />
                     </ui::Box>
                     <ui::Box grow={1.0} ref_view={fn(ss : view::View) -> Unit {
                       mount_slider(ss, fn() { st.sub_scale.get() }, fn(v : Double) -> Unit {
@@ -2549,14 +2621,15 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_sub_scale(v)
                       }, 0.7, 1.5, 0.05)
                     }} />
-                    <ui::Row width={48.0} along={.End} rigid>
+                    <ui::Row width={46.0} along={.End} rigid>
                       <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_pct(st.sub_scale.get())} lines={1} />
                     </ui::Row>
+                    <ui::Box width={52.0} />
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>
-                    <ui::Box width={64.0}>
-                      <ui::Text size={13.5} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "偏移", "Sync")} />
+                    <ui::Box width={56.0}>
+                      <ui::Text size={13.0} weight={500} color={c_ink_70} text_by=>{tr(st.is_en.get(), "偏移", "Sync")} />
                     </ui::Box>
                     <ui::Box grow={1.0} ref_view={fn(so : view::View) -> Unit {
                       mount_slider(so, fn() { st.sub_offset_sec.get() }, fn(v : Double) -> Unit {
@@ -2564,7 +2637,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_sub_offset(v)
                       }, -5.0, 5.0, 0.1)
                     }} />
-                    <ui::Row width={48.0} along={.End} rigid>
+                    <ui::Row width={46.0} along={.End} rigid>
                       <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_offset(st.sub_offset_sec.get())} lines={1} />
                     </ui::Row>
                     <ui::Box width={8.0} />

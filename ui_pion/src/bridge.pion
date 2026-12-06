@@ -114,6 +114,8 @@ pub fn cmd_set_sub_height(deg : Double) -> Unit { c_prism_cmd_action(26, 0, deg)
 pub fn cmd_set_sub_scale(s : Double) -> Unit { c_prism_cmd_action(27, 0, s) }
 pub fn cmd_set_sub_offset(sec : Double) -> Unit { c_prism_cmd_action(28, 0, sec) }
 pub fn cmd_scan_dlna() -> Unit { c_prism_cmd_action(29, 0, 0.0) }
+pub fn cmd_set_sub_style(style : Int) -> Unit { c_prism_cmd_action(30, style, 0.0) }
+pub fn cmd_set_sub_follow(follow : Int) -> Unit { c_prism_cmd_action(31, follow, 0.0) }
 
 pub fn state_gen() -> Int { c_prism_state_gen() }
 pub fn pointer_x() -> Double { c_prism_pointer_x() }

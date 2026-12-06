@@ -21,6 +21,7 @@
 
 #include "prism_controller.h"
 #include "prism_invar_host.h"
+#include "prism_subtitle_math.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "PrismXR", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "PrismXR", __VA_ARGS__)
@@ -162,12 +163,14 @@ struct SharedData {
     bool isEn = false;
     bool subEnabled = true;
     int subTrackIdx = -1;
-    float subDist = 1.35f;
+    float subDist = 2.2f;
     float subHeightDeg = -16.0f;
     float subScale = 1.0f;
     float subOffsetSec = 0.0f;
     int subJobProgress = -1;
     bool subAiReady = false;
+    int subStyle = 0;
+    int subFollow = 1;
 
     bool pendingPopoverChange = false;
     bool pendingPopoverVal = false;
@@ -412,6 +415,8 @@ static void xrThreadMain() {
     if (hasFbSurfCreateExt) exts.push_back(XR_FB_ANDROID_SURFACE_SWAPCHAIN_CREATE_EXTENSION_NAME);
     bool hasImgLayoutExt = hasExt(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
     if (hasImgLayoutExt) exts.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
+    bool hasCylinderExt = hasExt(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+    if (hasCylinderExt) exts.push_back(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
 
     auto androidCI = xrMake<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);
     androidCI.applicationVM = g_vm;
@@ -522,9 +527,9 @@ static void xrThreadMain() {
             vidCI.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
             sres = pfnCreateAndroidSurface(session, &vidCI, &videoSwapchain, &videoSurfaceObj);
         }
-        LOGI("xrCreateSwapchainAndroidSurfaceKHR res=%d sc=%llu surf=%p hasFbSurf=%d hasImgLayout=%d",
+        LOGI("xrCreateSwapchainAndroidSurfaceKHR res=%d sc=%llu surf=%p hasFbSurf=%d hasImgLayout=%d hasCyl=%d",
              (int)sres, (unsigned long long)videoSwapchain, (void*)videoSurfaceObj,
-             hasFbSurfCreateExt ? 1 : 0, hasImgLayoutExt ? 1 : 0);
+             hasFbSurfCreateExt ? 1 : 0, hasImgLayoutExt ? 1 : 0, hasCylinderExt ? 1 : 0);
         if (XR_SUCCEEDED(sres) && videoSurfaceObj) {
             env->CallVoidMethod(g_activity, g_mSurfaceCreated, videoSurfaceObj);
         }
@@ -687,6 +692,8 @@ static void xrThreadMain() {
     Vec3 baseAnchor{0.0f, 0.0f, 0.0f};
     Vec3 hudAnchor{0.0f, 0.0f, 0.0f};
     float baseYaw = 0.0f;
+    float subYaw = 0.0f;
+    bool prevInPlayerForSub = false;
     float libYaw = 0.0f;
     float libPitchDeg = 0.0f;
     float libDist = 1.60f;
@@ -755,7 +762,7 @@ static void xrThreadMain() {
                     std::lock_guard<std::mutex> lk(g_sharedMu);
                     snap = g_shared;
                 }
-                double vals[20] = {
+                double vals[PRISM_SCALAR_COUNT] = {
                     snap.serverOnline ? 1.0 : 0.0,
                     snap.inPlayer ? 1.0 : 0.0,
                     snap.playing ? 1.0 : 0.0,
@@ -765,6 +772,12 @@ static void xrThreadMain() {
                     snap.swapEyes ? 1.0 : 0.0, (double)std::lround(currentHz),
                     1.0, snap.showRestartHint ? 1.0 : 0.0, 0.0, 0.0, 0.0,
                     snap.forceMono ? 1.0 : 0.0, (double)snap.viewMode, (double)snap.pcConnState, (double)snap.hzMode,
+                    (double)snap.langMode, snap.isEn ? 1.0 : 0.0,
+                    snap.subEnabled ? 1.0 : 0.0, (double)snap.subTrackIdx,
+                    (double)snap.subDist, (double)snap.subHeightDeg,
+                    (double)snap.subScale, (double)snap.subOffsetSec,
+                    (double)snap.subJobProgress, snap.subAiReady ? 1.0 : 0.0,
+                    (double)snap.subStyle, (double)snap.subFollow,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -859,6 +872,7 @@ static void xrThreadMain() {
         if (!anchorInitialized && headOrientOk) {
             anchorInitialized = true;
             baseYaw = headYaw;
+            subYaw = headYaw;
             libYaw = headYaw;
             libPitchDeg = std::clamp(headPitchDeg, -35.0f, 65.0f);
             hudYaw = headYaw;
@@ -869,6 +883,7 @@ static void xrThreadMain() {
 
         if (snap.pendingRecenter) {
             baseYaw = headYaw;
+            subYaw = headYaw;
             libYaw = headYaw;
             libPitchDeg = std::clamp(headPitchDeg, -35.0f, 65.0f);
             libDist = 1.60f;
@@ -1052,6 +1067,7 @@ static void xrThreadMain() {
 
         if (act.recenter) {
             baseYaw = headYaw;
+            subYaw = headYaw;
             libYaw = headYaw;
             libPitchDeg = std::clamp(headPitchDeg, -35.0f, 65.0f);
             libDist = 1.60f;
@@ -1188,6 +1204,8 @@ static void xrThreadMain() {
                     (double)snap.subOffsetSec,
                     (double)snap.subJobProgress,
                     snap.subAiReady ? 1.0 : 0.0,
+                    (double)snap.subStyle,
+                    (double)snap.subFollow,
                 };
                 prism_invar_set_snapshot_scalars(vals);
                 prism_invar_commit_snapshot();
@@ -1271,6 +1289,7 @@ static void xrThreadMain() {
         while (prism_invar_pop_cmd(&cmd)) {
             if (cmd.kind == 9) {
                 baseYaw = headYaw;
+                subYaw = headYaw;
                 libYaw = headYaw;
                 libPitchDeg = std::clamp(headPitchDeg, -35.0f, 65.0f);
                 libDist = 1.60f;
@@ -1442,46 +1461,79 @@ static void xrThreadMain() {
             }
         }
 
-        auto subLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
+        if (snap.inPlayer && !prevInPlayerForSub) {
+            subYaw = baseYaw;
+        }
+        prevInPlayerForSub = snap.inPlayer;
+        if (snap.inPlayer) {
+            subYaw = prism::stepSubtitleFollowYaw(subYaw, headYaw, baseYaw, snap.subFollow != 0, (float)dtSec);
+        }
+
+        auto subQuadLayer = xrMake<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
+        auto subCylLayer = xrMake<XrCompositionLayerCylinderKHR>(XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR);
         if (frameState.shouldRender && snap.inPlayer && snap.subEnabled && subHasVisibleFrame && subSwapchain != XR_NULL_HANDLE) {
-            subLayer.next = videoNext;
-            subLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-            subLayer.space = localSpace;
-            subLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-            subLayer.subImage.swapchain = subSwapchain;
-            subLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
-            subLayer.subImage.imageArrayIndex = 0;
             const float aspect = (float)kSubPxH / (float)kSubPxW;
             const float scaleClamped = std::clamp(snap.subScale, 0.65f, 1.6f);
             if (snap.proj == 1 || snap.proj == 2) {
-                float dist = std::clamp(snap.subDist, 0.75f, 3.2f);
+                float dist = std::clamp(snap.subDist, 1.2f, 4.5f);
                 float pitchTot = std::clamp(snap.pitchDeg + snap.subHeightDeg, -78.0f, 75.0f);
+                XrQuaternionf qSubYaw = qFromAxisAngle({0, 1, 0}, subYaw);
                 XrQuaternionf qSubPitch = qFromAxisAngle({1, 0, 0}, pitchTot * kPi / 180.0f);
-                XrQuaternionf qSubOrient = qMul(lastVidYaw, qSubPitch);
-                Vec3 subDir = qRotate(qSubOrient, {0, 0, -1});
-                subLayer.pose = {qSubOrient, {
-                    headPos.x + subDir.x * dist,
-                    headPos.y + subDir.y * dist,
-                    headPos.z + subDir.z * dist
-                }};
-                float subW = dist * 0.88f * scaleClamped;
-                subLayer.size = {subW, subW * aspect};
+                XrQuaternionf qSubOrient = qMul(qSubYaw, qSubPitch);
+                if (hasCylinderExt) {
+                    subCylLayer.next = videoNext;
+                    subCylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    subCylLayer.space = localSpace;
+                    subCylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    subCylLayer.subImage.swapchain = subSwapchain;
+                    subCylLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
+                    subCylLayer.subImage.imageArrayIndex = 0;
+                    subCylLayer.pose = {qSubOrient, {headPos.x, headPos.y, headPos.z}};
+                    subCylLayer.radius = dist;
+                    subCylLayer.centralAngle = std::clamp(0.78f * scaleClamped, 0.35f, 1.35f);
+                    subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
+                    layers.push_back((const XrCompositionLayerBaseHeader*)&subCylLayer);
+                } else {
+                    subQuadLayer.next = videoNext;
+                    subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    subQuadLayer.space = localSpace;
+                    subQuadLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    subQuadLayer.subImage.swapchain = subSwapchain;
+                    subQuadLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
+                    subQuadLayer.subImage.imageArrayIndex = 0;
+                    Vec3 subDir = qRotate(qSubOrient, {0, 0, -1});
+                    subQuadLayer.pose = {qSubOrient, {
+                        headPos.x + subDir.x * dist,
+                        headPos.y + subDir.y * dist,
+                        headPos.z + subDir.z * dist
+                    }};
+                    float subW = dist * 0.88f * scaleClamped;
+                    subQuadLayer.size = {subW, subW * aspect};
+                    layers.push_back((const XrCompositionLayerBaseHeader*)&subQuadLayer);
+                }
             } else if (lastFlatW > 0.1f && lastFlatH > 0.1f) {
+                subQuadLayer.next = videoNext;
+                subQuadLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                subQuadLayer.space = localSpace;
+                subQuadLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                subQuadLayer.subImage.swapchain = subSwapchain;
+                subQuadLayer.subImage.imageRect = {{0, 0}, {kSubPxW, kSubPxH}};
+                subQuadLayer.subImage.imageArrayIndex = 0;
                 float subW = std::min(lastFlatW * 0.90f, snap.distance * 0.95f) * scaleClamped;
                 float subH = subW * aspect;
                 Vec3 up = qRotate(lastFlatPose.orientation, {0, 1, 0});
                 Vec3 normal = qRotate(lastFlatPose.orientation, {0, 0, 1});
                 float heightBias = (snap.subHeightDeg + 16.0f) * 0.014f;
                 float yOff = -lastFlatH * 0.38f + heightBias;
-                subLayer.pose = {lastFlatPose.orientation, {
+                subQuadLayer.pose = {lastFlatPose.orientation, {
                     lastFlatPose.position.x + up.x * yOff + normal.x * 0.008f,
                     lastFlatPose.position.y + up.y * yOff + normal.y * 0.008f,
                     lastFlatPose.position.z + up.z * yOff + normal.z * 0.008f
                 }};
-                subLayer.size = {subW, subH};
-            }
-            if (subLayer.size.width > 0.01f) {
-                layers.push_back((const XrCompositionLayerBaseHeader*)&subLayer);
+                subQuadLayer.size = {subW, subH};
+                if (subQuadLayer.size.width > 0.01f) {
+                    layers.push_back((const XrCompositionLayerBaseHeader*)&subQuadLayer);
+                }
             }
         }
 
@@ -1728,7 +1780,7 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSubtitleConf
     JNIEnv*, jobject,
     jboolean enabled, jint trackIdx, jfloat dist, jfloat heightDeg,
     jfloat scale, jfloat offsetSec, jint jobProgress, jboolean aiReady,
-    jint langMode, jboolean isEn) {
+    jint langMode, jboolean isEn, jint subStyle, jint subFollow) {
     std::lock_guard<std::mutex> lk(g_sharedMu);
     g_shared.subEnabled = (enabled == JNI_TRUE);
     g_shared.subTrackIdx = trackIdx;
@@ -1740,6 +1792,8 @@ JNIEXPORT void JNICALL Java_dev_pengx_prismvr_MainActivity_nativeSetSubtitleConf
     g_shared.subAiReady = (aiReady == JNI_TRUE);
     g_shared.langMode = langMode;
     g_shared.isEn = (isEn == JNI_TRUE);
+    g_shared.subStyle = std::clamp((int)subStyle, 0, 2);
+    g_shared.subFollow = (subFollow != 0) ? 1 : 0;
     g_shared.scalarDirty = true;
 }
 

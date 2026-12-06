@@ -83,7 +83,9 @@ public class MainActivity extends Activity {
             int jobProgress,
             boolean aiReady,
             int langMode,
-            boolean isEn
+            boolean isEn,
+            int subStyle,
+            int subFollow
     );
     private native void nativeUpdateSubtitleBitmap(byte[] rgbaBytes, int w, int h, boolean visible);
     private native void nativeSetPopover(boolean open);
@@ -154,10 +156,12 @@ public class MainActivity extends Activity {
 
     private int curLangMode = 0;
     private boolean curSubEnabled = true;
-    private float curSubDist = 1.35f;
+    private float curSubDist = 2.2f;
     private float curSubHeightDeg = -16.0f;
     private float curSubScale = 1.0f;
     private float curSubOffsetSec = 0.0f;
+    private int curSubStyle = SubtitleRenderer.STYLE_CLEAN;
+    private int curSubFollow = 1;
     private String lastRenderedSubKey = "";
     private int lastSubPartIdx = -1;
     private long lastSubPollMs = 0L;
@@ -211,10 +215,12 @@ public class MainActivity extends Activity {
         curDistance = uiPrefs.getFloat("distance_m", 2.4f);
         curLangMode = uiPrefs.getInt("ui_lang", 0);
         curSubEnabled = uiPrefs.getBoolean("sub_enabled", true);
-        curSubDist = uiPrefs.getFloat("sub_dist", 1.35f);
+        curSubDist = uiPrefs.getFloat("sub_dist_v2", 2.2f);
         curSubHeightDeg = uiPrefs.getFloat("sub_height_deg", -16.0f);
         curSubScale = uiPrefs.getFloat("sub_scale", 1.0f);
         curSubOffsetSec = uiPrefs.getFloat("sub_offset_sec", 0.0f);
+        curSubStyle = Math.max(0, Math.min(2, uiPrefs.getInt("sub_style", SubtitleRenderer.STYLE_CLEAN)));
+        curSubFollow = uiPrefs.getInt("sub_follow", 1) != 0 ? 1 : 0;
         subRenderer = new SubtitleRenderer();
         subManager = new SubtitleManager(api, () -> mainHandler.post(() -> {
             pushSubtitleConfig();
@@ -701,7 +707,7 @@ public class MainActivity extends Activity {
                 subManager.cancelGenerate();
             }
         } else if (kind == 25) {
-            curSubDist = (float) Math.max(0.8, Math.min(3.0, b));
+            curSubDist = (float) Math.max(1.2, Math.min(4.5, b));
             saveUiPrefs();
             pushSubtitleConfig();
         } else if (kind == 26) {
@@ -724,6 +730,16 @@ public class MainActivity extends Activity {
                     pushAllUiState();
                 }));
             }
+        } else if (kind == 30) {
+            curSubStyle = Math.max(0, Math.min(2, a));
+            saveUiPrefs();
+            pushSubtitleConfig();
+            lastRenderedSubKey = "";
+            updateActiveSubtitleFrame();
+        } else if (kind == 31) {
+            curSubFollow = (a != 0) ? 1 : 0;
+            saveUiPrefs();
+            pushSubtitleConfig();
         }
     }
 
@@ -748,7 +764,9 @@ public class MainActivity extends Activity {
                 jobProg,
                 aiReady,
                 curLangMode,
-                isEnglishUi()
+                isEnglishUi(),
+                curSubStyle,
+                curSubFollow
         );
     }
 
@@ -784,10 +802,10 @@ public class MainActivity extends Activity {
             if (!lastRenderedSubKey.isEmpty()) clearSubtitleDisplay();
             return;
         }
-        String key = cue.text + "\n" + cue.subText;
+        String key = curSubStyle + "\n" + cue.text + "\n" + cue.subText;
         if (key.equals(lastRenderedSubKey)) return;
         lastRenderedSubKey = key;
-        byte[] rgba = subRenderer.render(cue.text, cue.subText);
+        byte[] rgba = subRenderer.render(cue.text, cue.subText, curSubStyle);
         if (rgba != null) {
             nativeUpdateSubtitleBitmap(rgba, SubtitleRenderer.WIDTH, SubtitleRenderer.HEIGHT, true);
         } else {
@@ -804,10 +822,12 @@ public class MainActivity extends Activity {
                 .putFloat("distance_m", curDistance)
                 .putInt("ui_lang", curLangMode)
                 .putBoolean("sub_enabled", curSubEnabled)
-                .putFloat("sub_dist", curSubDist)
+                .putFloat("sub_dist_v2", curSubDist)
                 .putFloat("sub_height_deg", curSubHeightDeg)
                 .putFloat("sub_scale", curSubScale)
                 .putFloat("sub_offset_sec", curSubOffsetSec)
+                .putInt("sub_style", curSubStyle)
+                .putInt("sub_follow", curSubFollow)
                 .apply();
     }
 

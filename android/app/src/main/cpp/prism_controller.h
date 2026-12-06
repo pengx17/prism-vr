@@ -242,7 +242,7 @@ private:
         if (x >= 112.0f && x <= 848.0f && y >= 436.0f && y <= 600.0f) {
             return true;
         }
-        if (popoverOpen && x >= 356.0f && x <= 848.0f && y >= 88.0f && y <= 452.0f) {
+        if (popoverOpen && x >= 356.0f && x <= 848.0f && y >= 24.0f && y <= 452.0f) {
             return true;
         }
         return false;
@@ -252,7 +252,7 @@ private:
         if (x >= 180.0f && x <= 780.0f && y >= 500.0f && y <= 562.0f) {
             return true;
         }
-        if (popoverOpen && x >= 440.0f && x <= 760.0f && y >= 210.0f && y <= 375.0f) {
+        if (popoverOpen && x >= 440.0f && x <= 760.0f && y >= 210.0f && y <= 420.0f) {
             return true;
         }
         return false;

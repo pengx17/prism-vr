@@ -12,6 +12,6 @@ void prism_app_cmd_action(int32_t kind, int32_t a, double b) {
   (void)kind; (void)a; (void)b;
 }
 int32_t prism_app_state_gen(void) { return 0; }
-void prism_app_state_snapshot(double *out) { if (out) memset(out, 0, sizeof(double) * 20); }
+void prism_app_state_snapshot(double *out) { if (out) memset(out, 0, sizeof(double) * 32); }
 char *prism_app_state_text(int32_t slot) { (void)slot; char *s = (char *)malloc(1); s[0] = 0; return s; }
 double prism_app_pointer_x(void) { return -1.0; }
