@@ -114,12 +114,12 @@ public class MainActivity extends Activity {
     private int pcConnState = 2;
     private String pcServerName = "";
     private String pcServerUrl = "";
-    private String pcConnMethod = "UDP 局域网自动发现";
+    private String pcConnMethod = "udp";
     private int pcPingMs = 0;
     private String pcConnError = "";
     private long loadSeq = 0L;
 
-    private String statusMsg = "正在连接电脑媒体服务...";
+    private String statusMsg = "";
     private List<MediaApiClient.RootInfo> roots = new ArrayList<>();
     private List<MediaApiClient.RootInfo> pcRoots = new ArrayList<>();
     private String curRoot = ALL_ROOT_ID;
@@ -286,7 +286,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPlayerError(PlaybackException error) {
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage(), error);
-                statusMsg = "播放失败: " + error.getMessage();
+                statusMsg = (isEnglishUi() ? "Playback failed: " : "播放失败: ") + error.getMessage();
                 pushAllUiState();
             }
         });
@@ -867,7 +867,7 @@ public class MainActivity extends Activity {
                 rebuildRoots();
                 if (LocalMediaScanner.LOCAL_ROOT_ID.equals(curRoot)) {
                     curEntries = localEntries;
-                    statusMsg = localEntries.isEmpty() ? "本机未找到视频文件" : "";
+                    statusMsg = localEntries.isEmpty() ? (isEnglishUi() ? "No local videos found on Quest" : "本机未找到视频文件") : "";
                 } else if (ALL_ROOT_ID.equals(curRoot) && (showInGrid || !pcServerOnline || !pcAllEntries.isEmpty())) {
                     rebuildAllEntries();
                 } else if (RECENT_ROOT_ID.equals(curRoot)) {
@@ -899,14 +899,20 @@ public class MainActivity extends Activity {
         pcConnState = 2;
         pcConnError = "";
         if (!LocalMediaScanner.LOCAL_ROOT_ID.equals(curRoot) && !SETTINGS_ROOT_ID.equals(curRoot)) {
-            statusMsg = "正在搜索局域网 PC 媒体服务...";
+            statusMsg = isEnglishUi() ? "Searching LAN for PrismVR PC Server..." : "正在搜索局域网 PC 媒体服务...";
         }
         pushAllUiState();
         api.connectAndPing(forceDiscover, (res, err) -> mainHandler.post(() -> {
             if (res == null) {
                 pcServerOnline = false;
                 pcConnState = 0;
-                pcConnError = err != null ? err : "连接失败";
+                if ("ERR_SERVER_NOT_FOUND".equals(err)) {
+                    pcConnError = isEnglishUi()
+                            ? "PrismVR PC Server not found on LAN. Run prism-server on your PC."
+                            : "局域网内未发现 PrismVR PC 服务，请先在电脑运行 prism-server";
+                } else {
+                    pcConnError = err != null ? err : (isEnglishUi() ? "Connection failed" : "连接失败");
+                }
                 rebuildRoots();
                 if (ALL_ROOT_ID.equals(curRoot) && !localEntries.isEmpty()) {
                     rebuildAllEntries();
@@ -921,7 +927,7 @@ public class MainActivity extends Activity {
             pcConnState = 1;
             pcServerName = res.serverName != null ? res.serverName : "PC";
             pcServerUrl = res.serverUrl != null ? res.serverUrl : api.getBaseUrl();
-            pcConnMethod = res.connMethod != null ? res.connMethod : "UDP 局域网自动发现";
+            pcConnMethod = res.connMethod != null ? res.connMethod : "udp";
             pcPingMs = res.pingMs;
             pcConnError = "";
             pcRoots = res.roots;
@@ -982,7 +988,7 @@ public class MainActivity extends Activity {
             curRoot = LocalMediaScanner.LOCAL_ROOT_ID;
             curPath = "";
             curEntries = localEntries;
-            statusMsg = localEntries.isEmpty() ? "本机未找到视频文件" : "";
+            statusMsg = localEntries.isEmpty() ? (isEnglishUi() ? "No local videos found on Quest" : "本机未找到视频文件") : "";
             pushAllUiState();
             refreshLocalVideos(true);
             return;
@@ -1252,7 +1258,7 @@ public class MainActivity extends Activity {
     private void pushRuntimeSnapshot() {
         if (!inPlayer || player == null) return;
         long now = SystemClock.elapsedRealtime();
-        StutterDetector.Status st = stutter.evaluate(now, videoFps);
+        StutterDetector.Status st = stutter.evaluate(now, videoFps, isEnglishUi());
         double pos = getTotalPositionSec();
         double dur = getTotalDurationSec();
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
@@ -1264,9 +1270,20 @@ public class MainActivity extends Activity {
     private void pushAllUiState() {
         listCacheDirty = true;
         StutterDetector.Status st = inPlayer
-                ? stutter.evaluate(SystemClock.elapsedRealtime(), videoFps)
+                ? stutter.evaluate(SystemClock.elapsedRealtime(), videoFps, isEnglishUi())
                 : new StutterDetector.Status(StutterDetector.Cause.NONE, "", "");
         pushAllUiState(st);
+    }
+
+    private String localizedConnMethod() {
+        boolean en = isEnglishUi();
+        if ("cached".equals(pcConnMethod)) {
+            return en ? "Cached Direct" : "缓存直连";
+        }
+        if ("udp".equals(pcConnMethod) || pcConnMethod == null || pcConnMethod.isEmpty()) {
+            return en ? "UDP Auto-Discovery" : "UDP 局域网自动发现";
+        }
+        return pcConnMethod;
     }
 
     private void pushAllUiState(StutterDetector.Status st) {
@@ -1297,7 +1314,7 @@ public class MainActivity extends Activity {
         int dlnaTotal = netSources != null ? netSources.getDlnaCount() : 0;
         String connInfo = cleanField(pcServerName) + "\t"
                 + cleanField(pcServerUrl) + "\t"
-                + cleanField(pcConnMethod) + "\t"
+                + cleanField(localizedConnMethod()) + "\t"
                 + pcPingMs + "\t"
                 + pcTotal + "\t"
                 + localEntries.size() + "\t"
@@ -1391,15 +1408,16 @@ public class MainActivity extends Activity {
         return String.format(Locale.US, "%.0f MB", mb);
     }
 
-    private static String badgeFor(boolean isDir, int proj, int stereo) {
-        if (isDir) return "文件夹";
+    private String badgeFor(boolean isDir, int proj, int stereo) {
+        boolean en = isEnglishUi();
+        if (isDir) return en ? "Folder" : "文件夹";
         if (proj == 1 && stereo == 1) return "VR180 SBS";
         if (proj == 1 && stereo == 2) return "VR180 TB";
         if (proj == 1) return "VR180";
         if (proj == 2) return "360°";
         if (stereo == 1) return "3D SBS";
         if (stereo == 2) return "3D TB";
-        return "2D 巨幕";
+        return en ? "2D" : "2D 巨幕";
     }
 
     private static int[] parseProjectionCode(String code, int w, int h) {

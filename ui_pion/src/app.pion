@@ -1672,12 +1672,21 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
             .shadow_outside(view::Live::Is(true))
 
           let lib_scroll = view::Scroll::new()
+          let side_scroll = view::Scroll::new()
           panel.reacts(fn() { (st.cur_root.get(), st.cur_path.get(), st.view_mode.get(), st.filter_mode.get()) }, at_start=false, fn(_t) {
             lib_scroll.put(0.0)
           })
 
           <ui::Row in={panel} width={936.0} height={576.0} gap={0.0} rigid>
-            <ui::Col width={196.0} height={576.0} bg={c_sidebar_bg} pad_x={14.0} pad_y={22.0} gap={4.0}>
+            <ui::Col
+              width={196.0}
+              height={576.0}
+              bg={c_sidebar_bg}
+              gap={4.0}
+              ref_view={fn(sb : view::View) -> Unit {
+                let _ = sb.padding(view::Live::Is((14.0, 20.0, 14.0, 14.0)))
+              }}
+            >
               <ui::Row height={30.0} pad_x={10.0} align={.Middle} gap={9.0} rigid>
                 <ui::Box
                   width={20.0}
@@ -1690,7 +1699,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 <ui::Text size={17.0} weight={700} color={c_ink} text="PrismVR" lines={1} />
               </ui::Row>
 
-              <ui::Box height={10.0} />
+              <ui::Box height={8.0} />
 
               <ui::Col gap={4.0} ref_view={fn(top_nav : view::View) -> Unit {
                 top_nav.each_of(fn() {
@@ -1710,36 +1719,51 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                 }, at_once=true)
               }} />
 
-              <ui::Box height={10.0} />
+              <ui::Box height={8.0} />
               <ui::Box height={1.0} bg={c_border_soft} />
-              <ui::Box height={10.0} />
+              <ui::Box height={8.0} />
 
               <ui::Row pad_x={10.0} height={18.0} align={.Middle} rigid>
                 <ui::Text size={11.0} weight={600} color={c_ink_45} text_by=>{tr(st.is_en.get(), "来源目录", "SOURCES")} lines={1} />
               </ui::Row>
 
-              <ui::Col gap={4.0} ref_view={fn(src_nav : view::View) -> Unit {
-                src_nav.each_of(fn() {
-                  let all = parse_roots(st.roots_raw.get())
-                  let out : Array[RootTab] = []
-                  let mut i = 0
-                  while i < all.length() {
-                    if all[i].id != "all" && all[i].id != "recent" {
-                      out.push(all[i])
-                    }
-                    i = i + 1
-                  }
-                  out
-                }, fn(slot : view::View, tab : RootTab) -> Unit {
-                  let ic = if tab.id == "local" { ic_headset } else { ic_folder }
-                  render_sidebar_item(slot, tab, st, ic)
-                }, at_once=true)
-              }} />
-
-              <ui::Spacer />
+              <ui::Box
+                width={168.0}
+                height={248.0}
+                clip
+                ref_view={fn(src_wrap : view::View) -> Unit {
+                  let _ = ui::scroll_box(
+                    src_wrap,
+                    scroll=side_scroll,
+                    fn(src_content : view::View) -> Unit {
+                      <ui::Box in={src_content} width={168.0} height={1.0} bg={0x00000000L} />
+                      <ui::Show in={src_content} when={fn() { true }} at_once>
+                        <ui::Col width={168.0} gap={4.0} ref_view={fn(src_nav : view::View) -> Unit {
+                          src_nav.each_of(fn() {
+                            let all = parse_roots(st.roots_raw.get())
+                            let out : Array[RootTab] = []
+                            let mut i = 0
+                            while i < all.length() {
+                              if all[i].id != "all" && all[i].id != "recent" {
+                                out.push(all[i])
+                              }
+                              i = i + 1
+                            }
+                            out
+                          }, fn(slot : view::View, tab : RootTab) -> Unit {
+                            let ic = if tab.id == "local" { ic_headset } else { ic_folder }
+                            render_sidebar_item(slot, tab, st, ic)
+                          }, at_once=true)
+                        }} />
+                      </ui::Show>
+                    },
+                    fill=true,
+                  )
+                }}
+              />
 
               <ui::Box height={1.0} bg={c_border_soft} />
-              <ui::Box height={6.0} />
+              <ui::Box height={4.0} />
 
               <ui::Row
                 width={168.0}
@@ -1791,9 +1815,9 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
               <ui::Row
                 width={168.0}
                 height={46.0}
-                pad_x={11.0}
+                pad_x={12.0}
                 gap={8.0}
-                radius={11.0}
+                radius={14.0}
                 align={.Middle}
                 rigid
                 on_press=>{

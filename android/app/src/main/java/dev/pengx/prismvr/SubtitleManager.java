@@ -162,7 +162,7 @@ public final class SubtitleManager {
         final int partIdx = curPartIndex;
         jobRunning = true;
         jobProgress = 1;
-        jobMessage = "正在启动 AI 字幕...";
+        jobMessage = "Starting AI subtitles...";
         notifyChanged();
         pool.execute(() -> {
             try {
@@ -188,7 +188,7 @@ public final class SubtitleManager {
                 if (gen == sessionGen) {
                     jobRunning = false;
                     jobProgress = -1;
-                    jobMessage = e.getMessage() != null ? e.getMessage() : "启动失败";
+                    jobMessage = e.getMessage() != null ? e.getMessage() : "Start failed";
                 }
             }
             notifyChanged();

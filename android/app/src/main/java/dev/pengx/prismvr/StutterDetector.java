@@ -98,9 +98,17 @@ public final class StutterDetector {
         if (bandwidthMbps > 0) lastBandwidthMbps = bandwidthMbps;
     }
 
+    public Status evaluate(long nowMs, float videoFps, boolean en) {
+        return evaluateInternal(nowMs, videoFps, en);
+    }
+
     public Status evaluate(long nowMs, float videoFps) {
+        return evaluateInternal(nowMs, videoFps, false);
+    }
+
+    private Status evaluateInternal(long nowMs, float videoFps, boolean en) {
         if (nowMs < silenceUntilMs) {
-            return format(Cause.NONE);
+            return format(Cause.NONE, en);
         }
 
         if (nowMs - droppedWindowStartMs > 1500L) {
@@ -140,20 +148,20 @@ public final class StutterDetector {
             activeUntilMs = 0L;
         }
 
-        return format(activeCause);
+        return format(activeCause, en);
     }
 
-    private Status format(Cause c) {
+    private Status format(Cause c, boolean en) {
         switch (c) {
             case NETWORK:
                 String detail = (lastBandwidthMbps > 0 && lastBitrateMbps > 0)
-                        ? ("网络慢 · " + lastBandwidthMbps + " / " + lastBitrateMbps + " Mbps")
-                        : "网络慢 · 正在缓冲";
-                return new Status(c, "网络慢", detail);
+                        ? ((en ? "Slow Network · " : "网络慢 · ") + lastBandwidthMbps + " / " + lastBitrateMbps + " Mbps")
+                        : (en ? "Slow Network · Buffering" : "网络慢 · 正在缓冲");
+                return new Status(c, en ? "Slow Net" : "网络慢", detail);
             case DECODE:
-                return new Status(c, "解码过载", "解码掉帧 · 建议降码率");
+                return new Status(c, en ? "Decode Drop" : "解码过载", en ? "Dropped frames · Lower bitrate" : "解码掉帧 · 建议降码率");
             case COMPOSITOR:
-                return new Status(c, "合成掉帧", "合成掉帧 · 可降刷新率");
+                return new Status(c, en ? "Frame Drop" : "合成掉帧", en ? "Compositor drop · Lower Hz" : "合成掉帧 · 可降刷新率");
             default:
                 return new Status(Cause.NONE, "", "");
         }

@@ -116,7 +116,7 @@ public class MediaApiClient {
             String cached = baseUrl;
             if (!forceDiscover && cached != null && !cached.isEmpty()) {
                 try {
-                    PingResult pr = doPing(cached, "缓存直连");
+                    PingResult pr = doPing(cached, "cached");
                     cb.onResult(pr, null);
                     return;
                 } catch (Exception firstErr) {
@@ -126,24 +126,24 @@ public class MediaApiClient {
             String discovered = discoverLanServer();
             if (discovered != null) {
                 try {
-                    PingResult pr = doPing(discovered, "UDP 局域网自动发现");
+                    PingResult pr = doPing(discovered, "udp");
                     saveBaseUrl(discovered);
                     cb.onResult(pr, null);
                     return;
                 } catch (Exception e2) {
-                    cb.onResult(null, "连接失败: " + e2.getMessage());
+                    cb.onResult(null, "Connection failed: " + e2.getMessage());
                     return;
                 }
             }
             if (forceDiscover && cached != null && !cached.isEmpty()) {
                 try {
-                    PingResult pr = doPing(cached, "缓存直连");
+                    PingResult pr = doPing(cached, "cached");
                     cb.onResult(pr, null);
                     return;
                 } catch (Exception ignored) {
                 }
             }
-            cb.onResult(null, "局域网内未发现 PrismVR PC 服务，请先在电脑运行 prism-server");
+            cb.onResult(null, "ERR_SERVER_NOT_FOUND");
         });
     }
 
