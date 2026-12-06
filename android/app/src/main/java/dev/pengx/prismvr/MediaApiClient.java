@@ -49,6 +49,7 @@ public class MediaApiClient {
         public String mediaUrl = "";
         public int parts = 1;
         public int videoCount;
+        public boolean hasSub;
         public List<String> partPaths = new ArrayList<>();
         public List<String> partMediaUrls = new ArrayList<>();
         public List<Double> partDurations = new ArrayList<>();
@@ -228,6 +229,7 @@ public class MediaApiClient {
             me.mediaUrl = e.optString("mediaUrl", "");
             me.parts = Math.max(1, e.optInt("parts", 1));
             me.videoCount = e.optInt("videoCount", 0);
+            me.hasSub = e.optBoolean("hasSub", false);
             JSONArray pPaths = e.optJSONArray("partPaths");
             if (pPaths != null) {
                 for (int k = 0; k < pPaths.length(); k++) me.partPaths.add(pPaths.optString(k, ""));

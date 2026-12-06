@@ -861,6 +861,28 @@ fn render_video_card(
           >
             <ui::Text size={10.5} weight={600} color={c_ink} text={item.badge} lines={1} />
           </ui::Row>
+          if item.has_sub {
+            <ui::Row
+              in={thumb}
+              over
+              x={card_w - 43.0}
+              y={7.0}
+              width={36.0}
+              height={20.0}
+              pad_x={6.0}
+              gap={4.0}
+              radius={10.0}
+              bg={0x0B0E17D6L}
+              border_color={c_border_mid}
+              border_width={1.0}
+              along={.Middle}
+              align={.Middle}
+              rigid
+            >
+              <ui::Box width={5.0} height={5.0} radius={2.5} bg={c_green} />
+              <ui::Text size={10.0} weight={700} color={c_ink} text="CC" lines={1} />
+            </ui::Row>
+          }
           if show_prog {
             <ui::Box
               in={thumb}
@@ -2661,7 +2683,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                       mount_icon_btn(rb, ic_restart, fn() { false }, fn() { cmd_restart() })
                     }} />
                   </ui::Show>
-                  <ui::Box ref_view={fn(cb : view::View) -> Unit {
+                  <ui::Box width={38.0} height={38.0} ref_view={fn(cb : view::View) -> Unit {
                     mount_icon_btn(cb, ic_cc, fn() { st.popover_open.get() && st.popover_tab.get() == 1 }, fn() {
                       let open_now = st.popover_open.untracked()
                       let tab_now = st.popover_tab.untracked()
@@ -2674,6 +2696,23 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         cmd_set_popover(true)
                       }
                     })
+                    <ui::Box
+                      in={cb}
+                      over
+                      x={28.0}
+                      y={3.0}
+                      width={7.0}
+                      height={7.0}
+                      radius={3.5}
+                      bg={c_green}
+                      border_color={0x0E1018FFL}
+                      border_width={1.2}
+                      shown_by=>{
+                        st.sub_enabled.get() &&
+                          parse_sub_tracks(st.sub_tracks_raw.get()).length() > 0 &&
+                          !(st.popover_open.get() && st.popover_tab.get() == 1)
+                      }
+                    />
                   }} />
                   <ui::Box ref_view={fn(sb : view::View) -> Unit {
                     mount_icon_btn(sb, ic_sliders, fn() { st.popover_open.get() && st.popover_tab.get() == 0 }, fn() {

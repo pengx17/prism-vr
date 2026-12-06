@@ -1398,7 +1398,8 @@ public class MainActivity extends Activity {
                     .append(ps[1]).append('\t')
                     .append(badgeFor(e.isDir, ps[0], ps[1])).append('\t')
                     .append(e.isDir ? e.videoCount : e.parts).append('\t')
-                    .append(cleanField(e.rootId)).append('\n');
+                    .append(cleanField(e.rootId)).append('\t')
+                    .append(e.hasSub ? "1" : "0").append('\n');
         }
         return sb.toString();
     }

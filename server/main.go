@@ -61,6 +61,7 @@ type Entry struct {
 	MediaURL      string    `json:"mediaUrl,omitempty"`
 	Parts         int       `json:"parts,omitempty"`
 	VideoCount    int       `json:"videoCount,omitempty"`
+	HasSub        bool      `json:"hasSub,omitempty"`
 	PartPaths     []string  `json:"partPaths,omitempty"`
 	PartMediaURLs []string  `json:"partMediaUrls,omitempty"`
 	PartDurations []float64 `json:"partDurations,omitempty"`
@@ -613,6 +614,7 @@ func (s *Server) buildVideoEntry(rootID, relPath, displayName, fullPath string, 
 		ThumbURL:    makeQueryURL("/api/thumb", rootID, relPath),
 		MediaURL:    makeQueryURL("/api/media", rootID, relPath),
 		Parts:       1,
+		HasSub:      s.subs != nil && s.subs.hasAnySubtitles(fullPath),
 	}
 }
 
@@ -665,6 +667,7 @@ func (s *Server) tryCollapseDir(rootID, dirRel, dirName, dirFull string, dirInfo
 	var totalDur float64
 	var latestMtime int64 = dirInfo.ModTime().Unix()
 	var width, height int
+	var hasSub bool
 	for i, v := range ordered {
 		pRel := dirRel + "/" + v.Name
 		pFull := filepath.Join(dirFull, v.Name)
@@ -673,6 +676,9 @@ func (s *Server) tryCollapseDir(rootID, dirRel, dirName, dirFull string, dirInfo
 		totalSize += v.Info.Size()
 		if mt := v.Info.ModTime().Unix(); mt > latestMtime {
 			latestMtime = mt
+		}
+		if !hasSub && s.subs != nil && s.subs.hasAnySubtitles(pFull) {
+			hasSub = true
 		}
 		vm, _ := s.getOrProbeMeta(s.stateKey(rootID, pRel), pFull, v.Info)
 		partDurs[i] = vm.DurationSec
@@ -709,6 +715,7 @@ func (s *Server) tryCollapseDir(rootID, dirRel, dirName, dirFull string, dirInfo
 		ThumbURL:      makeQueryURL("/api/thumb", rootID, primaryRel),
 		MediaURL:      partURLs[0],
 		Parts:         len(ordered),
+		HasSub:        hasSub,
 		PartPaths:     partPaths,
 		PartMediaURLs: partURLs,
 		PartDurations: partDurs,

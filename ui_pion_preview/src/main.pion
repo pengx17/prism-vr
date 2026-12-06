@@ -82,17 +82,17 @@ pub fn main(_world : World) -> Int {
   lg::set_dark(Some(true))
 
   let recent_data =
-    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t3480\t1425\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\n" +
-    "F\tIceland Aurora\taurora.mp4\t/tmp/prism_t5.png\t14.2 GB\t3120\t2100\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\n" +
-    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t4210\t3840\t2160\t0\t0\t2D\t1\tvideos"
+    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t3480\t1425\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\t1\n" +
+    "F\tIceland Aurora\taurora.mp4\t/tmp/prism_t5.png\t14.2 GB\t3120\t2100\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\t0\n" +
+    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t4210\t3840\t2160\t0\t0\t2D\t1\tvideos\t1"
 
   let flat_items =
-    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t7800\t0\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\n" +
-    "F\tSwiss Alps Aerial\talps.mp4\t/tmp/prism_t2.png\t9.8 GB\t2540\t0\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\n" +
-    "F\tTokyo Neon Rain\ttokyo.mp4\t/tmp/prism_t3.png\t7.2 GB\t1920\t0\t7680\t3840\t2\t0\t360°\t1\tdownloads\n" +
-    "F\tDeep Ocean Reef\tocean.mp4\t/tmp/prism_t4.png\t6.1 GB\t2810\t0\t3840\t2160\t0\t1\t3D SBS\t1\tdownloads\n" +
-    "F\tMount Fuji Sunrise\tfuji.mp4\t/tmp/prism_t7.png\t8.9 GB\t1650\t0\t7680\t3840\t1\t2\tVR180 TB\t2\tdownloads\n" +
-    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t0\t3840\t2160\t0\t0\t2D\t1\tvideos"
+    "F\tKyoto Night Walk\tkyoto.mp4\t/tmp/prism_t1.png\t12.4 GB\t7800\t0\t7680\t3840\t1\t1\tVR180 SBS\t4\tdownloads\t1\n" +
+    "F\tSwiss Alps Aerial\talps.mp4\t/tmp/prism_t2.png\t9.8 GB\t2540\t0\t7680\t3840\t1\t1\tVR180 SBS\t1\tdownloads\t0\n" +
+    "F\tTokyo Neon Rain\ttokyo.mp4\t/tmp/prism_t3.png\t7.2 GB\t1920\t0\t7680\t3840\t2\t0\t360°\t1\tdownloads\t1\n" +
+    "F\tDeep Ocean Reef\tocean.mp4\t/tmp/prism_t4.png\t6.1 GB\t2810\t0\t3840\t2160\t0\t1\t3D SBS\t1\tdownloads\t0\n" +
+    "F\tMount Fuji Sunrise\tfuji.mp4\t/tmp/prism_t7.png\t8.9 GB\t1650\t0\t7680\t3840\t1\t2\tVR180 TB\t2\tdownloads\t0\n" +
+    "F\tInterstellar IMAX\timax.mkv\t/tmp/prism_t6.png\t24.6 GB\t10140\t0\t3840\t2160\t0\t0\t2D\t1\tvideos\t1"
 
   let folder_items =
     "D\tVR 8K Highlights\tVR 8K Highlights\t\t\t0\t0\t0\t0\t0\t0\tFolder\t25\tdownloads\n" +

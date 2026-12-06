@@ -64,6 +64,18 @@ func hasExternalSubFile(fullPath string) bool {
 	return false
 }
 
+func (sm *SubtitleManager) hasAnySubtitles(fullPath string) bool {
+	if hasExternalSubFile(fullPath) {
+		return true
+	}
+	_, cacheDir, err := sm.cacheDirForFile(fullPath)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(cacheDir, "cues.orig.json"))
+	return err == nil
+}
+
 func (sm *SubtitleManager) hasCompleteSubtitles(fullPath string, cfg SubtitleConfig) bool {
 	if hasExternalSubFile(fullPath) {
 		return true

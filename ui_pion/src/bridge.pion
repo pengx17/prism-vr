@@ -32,6 +32,7 @@ pub struct MediaItem {
   pub badge : String
   pub parts : Int
   pub root_id : String
+  pub has_sub : Bool
 }
 
 pub struct RootTab {
@@ -241,6 +242,7 @@ pub fn parse_items(raw : String) -> Array[MediaItem] {
       if cols.length() >= 12 {
         let parts = if cols.length() >= 13 { parse_int_or(cols[12], 1) } else { 1 }
         let r_id = if cols.length() >= 14 { cols[13] } else { "" }
+        let has_s = if cols.length() >= 15 { cols[14] == "1" } else { false }
         out.push(MediaItem::{
           is_dir: cols[0] == "D",
           name: cols[1],
@@ -256,6 +258,7 @@ pub fn parse_items(raw : String) -> Array[MediaItem] {
           badge: cols[11],
           parts: parts,
           root_id: r_id,
+          has_sub: has_s,
         })
       }
     }
