@@ -174,6 +174,7 @@ public class MainActivity extends Activity {
     private int curLangMode = 0;
     private boolean curSubEnabled = true;
     private float curSubDist = 2.2f;
+    private float curSubDistVr = 0.85f;
     private float curSubHeightDeg = -16.0f;
     private float curSubScale = 1.0f;
     private float curSubOffsetSec = 0.0f;
@@ -238,6 +239,7 @@ public class MainActivity extends Activity {
         curLangMode = uiPrefs.getInt("ui_lang", 0);
         curSubEnabled = uiPrefs.getBoolean("sub_enabled", true);
         curSubDist = uiPrefs.getFloat("sub_dist_v2", 2.2f);
+        curSubDistVr = uiPrefs.getFloat("sub_dist_vr180", 0.85f);
         curSubHeightDeg = uiPrefs.getFloat("sub_height_deg", -16.0f);
         curSubScale = uiPrefs.getFloat("sub_scale", 1.0f);
         curSubOffsetSec = uiPrefs.getFloat("sub_offset_sec", 0.0f);
@@ -741,7 +743,12 @@ public class MainActivity extends Activity {
                 subManager.cancelGenerate();
             }
         } else if (kind == 25) {
-            curSubDist = (float) Math.max(1.2, Math.min(4.5, b));
+            float d = (float) Math.max(0.50, Math.min(4.50, b));
+            if (curProj == 1 || curProj == 2) {
+                curSubDistVr = d;
+            } else {
+                curSubDist = d;
+            }
             saveUiPrefs();
             pushSubtitleConfig();
         } else if (kind == 26) {
@@ -816,6 +823,10 @@ public class MainActivity extends Activity {
         return lang == null || !lang.toLowerCase(Locale.US).startsWith("zh");
     }
 
+    private float activeSubDist() {
+        return (curProj == 1 || curProj == 2) ? curSubDistVr : curSubDist;
+    }
+
     private void pushSubtitleConfig() {
         int trackIdx = subManager != null ? subManager.getSelectedTrackIdx() : -1;
         int jobProg = subManager != null ? subManager.getJobProgress() : -1;
@@ -823,7 +834,7 @@ public class MainActivity extends Activity {
         nativeSetSubtitleConfig(
                 curSubEnabled,
                 trackIdx,
-                curSubDist,
+                activeSubDist(),
                 curSubHeightDeg,
                 curSubScale,
                 curSubOffsetSec,
@@ -889,6 +900,7 @@ public class MainActivity extends Activity {
                 .putInt("ui_lang", curLangMode)
                 .putBoolean("sub_enabled", curSubEnabled)
                 .putFloat("sub_dist_v2", curSubDist)
+                .putFloat("sub_dist_vr180", curSubDistVr)
                 .putFloat("sub_height_deg", curSubHeightDeg)
                 .putFloat("sub_scale", curSubScale)
                 .putFloat("sub_offset_sec", curSubOffsetSec)
@@ -1372,6 +1384,7 @@ public class MainActivity extends Activity {
         curProj = ps[0];
         curStereo = ps[1];
         pushPlaybackConfig();
+        pushSubtitleConfig();
     }
 
     private void pushPlaybackConfig() {

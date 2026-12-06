@@ -1763,7 +1763,7 @@ static void xrThreadMain() {
             const float aspect = (float)kSubPxH / (float)kSubPxW;
             const float scaleClamped = std::clamp(snap.subScale, 0.65f, 1.6f);
             if (snap.proj == 1 || snap.proj == 2) {
-                float dist = std::clamp(snap.subDist, 1.2f, 4.5f);
+                float dist = std::clamp(snap.subDist, 0.50f, 4.50f);
                 float pitchTot = std::clamp(snap.pitchDeg + snap.subHeightDeg, -78.0f, 75.0f);
                 XrQuaternionf qSubYaw = qFromAxisAngle({0, 1, 0}, subYaw);
                 XrQuaternionf qSubPitch = qFromAxisAngle({1, 0, 0}, pitchTot * kPi / 180.0f);
@@ -1778,7 +1778,7 @@ static void xrThreadMain() {
                     subCylLayer.subImage.imageArrayIndex = 0;
                     subCylLayer.pose = {qSubOrient, {headPos.x, headPos.y, headPos.z}};
                     subCylLayer.radius = dist;
-                    subCylLayer.centralAngle = std::clamp(0.78f * scaleClamped, 0.35f, 1.35f);
+                    subCylLayer.centralAngle = std::clamp(0.60f * scaleClamped, 0.30f, 1.05f);
                     subCylLayer.aspectRatio = (float)kSubPxW / (float)kSubPxH;
                     pushLayer((const XrCompositionLayerBaseHeader*)&subCylLayer);
                 } else {
@@ -1795,7 +1795,7 @@ static void xrThreadMain() {
                         headPos.y + subDir.y * dist,
                         headPos.z + subDir.z * dist
                     }};
-                    float subW = dist * 0.88f * scaleClamped;
+                    float subW = dist * 0.66f * scaleClamped;
                     subQuadLayer.size = {subW, subW * aspect};
                     pushLayer((const XrCompositionLayerBaseHeader*)&subQuadLayer);
                 }

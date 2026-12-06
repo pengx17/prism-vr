@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -53,8 +54,8 @@ func TestHallucinationFilterAndPriorityChunks(t *testing.T) {
 	if len(cleaned) != 3 {
 		t.Fatalf("expected 3 cleaned cues, got %d: %+v", len(cleaned), cleaned)
 	}
-	if cleaned[2].EndMs-cleaned[2].StartMs != 7500 {
-		t.Fatalf("expected runaway duration clamped to 7500ms, got %d", cleaned[2].EndMs-cleaned[2].StartMs)
+	if cleaned[2].EndMs-cleaned[2].StartMs != 10000 {
+		t.Fatalf("expected runaway duration clamped to 10000ms, got %d", cleaned[2].EndMs-cleaned[2].StartMs)
 	}
 
 	chunks := buildPriorityChunks(1_000_000, 500_000)
@@ -382,4 +383,53 @@ func TestPregenSkipsFreshlyModifiedFileOnAutoScan(t *testing.T) {
 		t.Fatalf("manual scan should include both files, got %d", len(manualPending))
 	}
 }
+
+func TestRefineCuesWithWavEnergy(t *testing.T) {
+	tmp := t.TempDir()
+	wavPath := filepath.Join(tmp, "sample.wav")
+	const sr = 16000
+	const totalSec = 10
+	pcm := make([]byte, 44+sr*totalSec*2)
+	copy(pcm[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(pcm[4:8], uint32(len(pcm)-8))
+	copy(pcm[8:12], "WAVE")
+	copy(pcm[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(pcm[16:20], 16)
+	binary.LittleEndian.PutUint16(pcm[20:22], 1)
+	binary.LittleEndian.PutUint16(pcm[22:24], 1)
+	binary.LittleEndian.PutUint32(pcm[24:28], sr)
+	binary.LittleEndian.PutUint32(pcm[28:32], sr*2)
+	binary.LittleEndian.PutUint16(pcm[32:34], 2)
+	binary.LittleEndian.PutUint16(pcm[34:36], 16)
+	copy(pcm[36:40], "data")
+	binary.LittleEndian.PutUint32(pcm[40:44], uint32(sr*totalSec*2))
+
+	// Put strong speech energy ONLY between 4.0s and 6.0s
+	for i := 4 * sr; i < 6*sr; i++ {
+		v := int16(4000)
+		if i%2 == 1 {
+			v = -4000
+		}
+		binary.LittleEndian.PutUint16(pcm[44+i*2:44+i*2+2], uint16(v))
+	}
+	if err := os.WriteFile(wavPath, pcm, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := []SubCue{
+		{StartMs: 240_500, EndMs: 242_500, Text: "silence hallucination"},
+		{StartMs: 241_000, EndMs: 249_000, Text: "actual speech"},
+	}
+	got := refineCuesWithWavEnergy(wavPath, raw, 240_000)
+	if len(got) != 1 || got[0].Text != "actual speech" {
+		t.Fatalf("expected silence hallucination dropped, got %+v", got)
+	}
+	if got[0].StartMs < 243_700 || got[0].StartMs > 244_000 {
+		t.Fatalf("expected trimmed StartMs near 243850, got %d", got[0].StartMs)
+	}
+	if got[0].EndMs < 246_000 || got[0].EndMs > 246_300 {
+		t.Fatalf("expected trimmed EndMs near 246200, got %d", got[0].EndMs)
+	}
+}
+
 

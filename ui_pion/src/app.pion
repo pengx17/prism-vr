@@ -2607,27 +2607,59 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                       mount_slider(sd, fn() { st.sub_dist.get() }, fn(v : Double) -> Unit {
                         st.sub_dist.set(v)
                         cmd_set_sub_dist(v)
-                      }, 1.2, 4.5, 0.05)
+                      }, 0.5, 4.5, 0.05)
                     }} />
-                    <ui::Row width={46.0} along={.End} rigid>
-                      <ui::Text size={12.5} weight={500} color={c_ink_80} text_by=>{format_dist(st.sub_dist.get())} lines={1} />
+                    <ui::Row width={44.0} along={.End} rigid>
+                      <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.sub_dist.get())} lines={1} />
                     </ui::Row>
-                    <ui::Box width={8.0} />
-                    <ui::Box
-                      width={44.0}
-                      height={24.0}
-                      radius={12.0}
-                      center
-                      on_press=>{
-                        st.sub_dist.set(2.2)
-                        cmd_set_sub_dist(2.2)
-                      }
-                      ref_view={fn(db : view::View) -> Unit {
-                        attach_pill_feel(db, (44.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
-                      }}
-                    >
-                      <ui::Text size={11.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "默认", "Reset")} lines={1} />
-                    </ui::Box>
+                    <ui::Box width={6.0} />
+                    <ui::Row gap={4.0} rigid>
+                      <ui::Box
+                        width={32.0}
+                        height={24.0}
+                        radius={12.0}
+                        center
+                        on_press=>{
+                          st.sub_dist.set(0.7)
+                          cmd_set_sub_dist(0.7)
+                        }
+                        ref_view={fn(db : view::View) -> Unit {
+                          attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
+                        }}
+                      >
+                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "近", "0.7")} lines={1} />
+                      </ui::Box>
+                      <ui::Box
+                        width={32.0}
+                        height={24.0}
+                        radius={12.0}
+                        center
+                        on_press=>{
+                          st.sub_dist.set(1.0)
+                          cmd_set_sub_dist(1.0)
+                        }
+                        ref_view={fn(db : view::View) -> Unit {
+                          attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
+                        }}
+                      >
+                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "中", "1.0")} lines={1} />
+                      </ui::Box>
+                      <ui::Box
+                        width={32.0}
+                        height={24.0}
+                        radius={12.0}
+                        center
+                        on_press=>{
+                          st.sub_dist.set(2.0)
+                          cmd_set_sub_dist(2.0)
+                        }
+                        ref_view={fn(db : view::View) -> Unit {
+                          attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
+                        }}
+                      >
+                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "远", "2.0")} lines={1} />
+                      </ui::Box>
+                    </ui::Row>
                   </ui::Row>
 
                   <ui::Row align={.Middle} rigid>

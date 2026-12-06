@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -939,8 +941,8 @@ func cleanAndDedupeCues(raw []SubCue) []SubCue {
 		if c.EndMs <= c.StartMs {
 			c.EndMs = c.StartMs + 1200
 		}
-		if c.EndMs-c.StartMs > 7500 {
-			c.EndMs = c.StartMs + 7500
+		if c.EndMs-c.StartMs > 10000 {
+			c.EndMs = c.StartMs + 10000
 		}
 		if len(out) > 0 {
 			prev := &out[len(out)-1]
@@ -1328,16 +1330,26 @@ func (sm *SubtitleManager) runGenerateCore(
 
 func (sm *SubtitleManager) extractChunkWAV(ctx context.Context, videoPath, wavPath string, startMs, durMs int64) error {
 	args := []string{"-y", "-v", "error"}
+	var prerollMs int64
 	if startMs > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(startMs)/1000.0))
+		prerollMs = 10_000
+		if prerollMs > startMs {
+			prerollMs = startMs
+		}
+		fastSeekMs := startMs - prerollMs
+		if fastSeekMs > 0 {
+			args = append(args, "-ss", fmt.Sprintf("%.3f", float64(fastSeekMs)/1000.0))
+		}
 	}
 	args = append(args, "-i", videoPath)
+	if prerollMs > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.3f", float64(prerollMs)/1000.0))
+	}
 	if durMs > 0 {
 		args = append(args, "-t", fmt.Sprintf("%.3f", float64(durMs)/1000.0))
 	}
 	args = append(args,
 		"-vn", "-ac", "1", "-ar", "16000",
-		"-af", "aresample=async=1:first_pts=0",
 		"-c:a", "pcm_s16le", wavPath,
 	)
 	cmd := exec.CommandContext(ctx, sm.srv.ffmpegPath, args...)
@@ -1349,10 +1361,104 @@ func (sm *SubtitleManager) extractChunkWAV(ctx context.Context, videoPath, wavPa
 	return nil
 }
 
+func refineCuesWithWavEnergy(wavPath string, cues []SubCue, offsetMs int64) []SubCue {
+	if len(cues) == 0 {
+		return cues
+	}
+	raw, err := os.ReadFile(wavPath)
+	if err != nil || len(raw) <= 44 {
+		return cues
+	}
+	dataOff := 44
+	for i := 12; i+8 <= len(raw); {
+		chunkID := string(raw[i : i+4])
+		chunkSz := int(binary.LittleEndian.Uint32(raw[i+4 : i+8]))
+		if chunkID == "data" {
+			dataOff = i + 8
+			break
+		}
+		if chunkSz < 0 || i+8+chunkSz > len(raw) {
+			break
+		}
+		i += 8 + chunkSz
+		if chunkSz%2 == 1 {
+			i++
+		}
+	}
+	pcm := raw[dataOff:]
+	const binSamples = 800
+	const binBytes = binSamples * 2
+	nBins := len(pcm) / binBytes
+	if nBins < 4 {
+		return cues
+	}
+	bins := make([]float64, nBins)
+	for b := 0; b < nBins; b++ {
+		base := b * binBytes
+		var sumSq float64
+		for s := 0; s < binSamples; s++ {
+			v := float64(int16(binary.LittleEndian.Uint16(pcm[base+s*2 : base+s*2+2])))
+			sumSq += v * v
+		}
+		bins[b] = math.Sqrt(sumSq / float64(binSamples))
+	}
+	sorted := make([]float64, nBins)
+	copy(sorted, bins)
+	sort.Float64s(sorted)
+	noiseFloor := sorted[nBins/5]
+	speechThr := math.Max(120.0, noiseFloor*2.2)
+
+	out := make([]SubCue, 0, len(cues))
+	for _, c := range cues {
+		relStart := c.StartMs - offsetMs
+		relEnd := c.EndMs - offsetMs
+		b0 := int(relStart / 50)
+		b1 := int((relEnd + 49) / 50)
+		if b0 < 0 {
+			b0 = 0
+		}
+		if b1 > nBins {
+			b1 = nBins
+		}
+		if b1 <= b0 {
+			continue
+		}
+		peak := 0.0
+		for i := b0; i < b1; i++ {
+			if bins[i] > peak {
+				peak = bins[i]
+			}
+		}
+		if peak < speechThr {
+			continue
+		}
+		for b0 < b1 && bins[b0] < speechThr {
+			b0++
+		}
+		for b1 > b0 && bins[b1-1] < speechThr {
+			b1--
+		}
+		newStart := int64(b0)*50 - 150
+		if newStart < relStart {
+			newStart = relStart
+		}
+		newEnd := int64(b1)*50 + 200
+		if newEnd > relEnd {
+			newEnd = relEnd
+		}
+		if newEnd <= newStart+400 {
+			newEnd = newStart + 800
+		}
+		c.StartMs = newStart + offsetMs
+		c.EndMs = newEnd + offsetMs
+		out = append(out, c)
+	}
+	return out
+}
+
 func (sm *SubtitleManager) runWhisperCPP(ctx context.Context, cfg SubtitleConfig, wavPath, tmpDir string, chunkIdx int, offsetMs int64) ([]SubCue, error) {
 	bin := sm.resolveWhisperBin(cfg)
 	model := sm.resolveModelPath(cfg.WhisperModel)
-	vad := sm.resolveModelPath(cfg.VADModel)
 	outPrefix := filepath.Join(tmpDir, fmt.Sprintf("out_%d", chunkIdx))
 
 	args := []string{
@@ -1360,6 +1466,8 @@ func (sm *SubtitleManager) runWhisperCPP(ctx context.Context, cfg SubtitleConfig
 		"-f", wavPath,
 		"-mc", "0",
 		"-sns",
+		"-nth", "0.6",
+		"-et", "2.4",
 		"-ojf",
 		"-of", outPrefix,
 	}
@@ -1367,16 +1475,6 @@ func (sm *SubtitleManager) runWhisperCPP(ctx context.Context, cfg SubtitleConfig
 		args = append(args, "-l", cfg.SourceLang)
 	} else {
 		args = append(args, "-l", "auto")
-	}
-	if vad != "" {
-		args = append(args,
-			"--vad",
-			"--vad-model", vad,
-			"--vad-threshold", "0.35",
-			"--vad-min-silence-duration-ms", "600",
-			"--vad-speech-pad-ms", "300",
-			"--vad-max-speech-duration-s", "25",
-		)
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -1413,7 +1511,7 @@ func (sm *SubtitleManager) runWhisperCPP(ctx context.Context, cfg SubtitleConfig
 		}
 		cues = append(cues, SubCue{StartMs: sMs, EndMs: eMs, Text: txt})
 	}
-	return cues, nil
+	return refineCuesWithWavEnergy(wavPath, cues, offsetMs), nil
 }
 
 func (sm *SubtitleManager) runOpenAIASR(ctx context.Context, cfg SubtitleConfig, wavPath string, offsetMs int64) ([]SubCue, error) {
