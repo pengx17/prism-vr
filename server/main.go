@@ -489,6 +489,7 @@ func (s *Server) probeMetaSync(key, fullPath string, fi os.FileInfo) (VideoMeta,
 		"-of", "json",
 		fullPath,
 	)
+	hideCmdWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return VideoMeta{}, false
@@ -1064,6 +1065,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 				"-an", "-sn", "-dn", "-threads", "2",
 				"-frames:v", "1", "-vf", vf, "-q:v", "4", tmp,
 			)
+			hideCmdWindow(cmd)
 			err = cmd.Run()
 			cancel()
 			if err != nil {
@@ -1073,6 +1075,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 					"-an", "-sn", "-dn", "-threads", "2",
 					"-frames:v", "1", "-vf", vf, "-q:v", "4", tmp,
 				)
+				hideCmdWindow(cmd2)
 				err = cmd2.Run()
 				cancel2()
 			}

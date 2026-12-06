@@ -136,7 +136,10 @@ func autostartSupported() bool    { return true }
 func browseFolderSupported() bool { return true }
 
 func hideCmdWindow(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000,
+	}
 }
 
 func isChineseSystemLocale() bool {
@@ -221,7 +224,7 @@ if ($dlg.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) {
 $top.Dispose()
 `
 	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideCmdWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
