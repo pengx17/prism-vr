@@ -230,6 +230,7 @@ func makeTestPregenServer(t *testing.T) (*Server, string) {
 		dataDir:  dataDir,
 		thumbDir: filepath.Join(dataDir, "thumbs"),
 		roots:    []RootDef{{ID: "r1", Label: "Test", Dir: mediaDir}},
+		rootMap:  map[string]RootDef{"r1": {ID: "r1", Label: "Test", Dir: mediaDir}},
 		meta:     make(map[string]VideoMeta),
 		state:    make(map[string]VideoState),
 		subCfg:   defaultSubtitleConfig(),
@@ -442,16 +443,19 @@ func TestHandleSubsListScopesJobToCurrentVideo(t *testing.T) {
 	srv.subs.jobMu.Lock()
 	srv.subs.job = SubJobState{
 		Running:  true,
-		Root:     "r",
+		Root:     "r1",
 		Path:     "video_a.mp4",
 		Progress: 42,
 		Message:  "AI 翻译第 3/9 段...",
 	}
 	srv.subs.jobMu.Unlock()
 
-	reqA := httptest.NewRequest(http.MethodGet, "/api/subs?root=r&path=video_a.mp4&part=0", nil)
+	reqA := httptest.NewRequest(http.MethodGet, "/api/subs?root=r1&path=video_a.mp4&part=0", nil)
 	recA := httptest.NewRecorder()
 	srv.routes().ServeHTTP(recA, reqA)
+	if recA.Code != http.StatusOK {
+		t.Fatalf("status A = %d: %s", recA.Code, recA.Body.String())
+	}
 	var respA struct {
 		Job SubJobState `json:"job"`
 	}
@@ -462,9 +466,12 @@ func TestHandleSubsListScopesJobToCurrentVideo(t *testing.T) {
 		t.Fatalf("matching video should see live job progress, got %+v", respA.Job)
 	}
 
-	reqB := httptest.NewRequest(http.MethodGet, "/api/subs?root=r&path=video_b.mp4&part=0", nil)
+	reqB := httptest.NewRequest(http.MethodGet, "/api/subs?root=r1&path=video_b.mp4&part=0", nil)
 	recB := httptest.NewRecorder()
 	srv.routes().ServeHTTP(recB, reqB)
+	if recB.Code != http.StatusOK {
+		t.Fatalf("status B = %d: %s", recB.Code, recB.Body.String())
+	}
 	var respB struct {
 		Job SubJobState `json:"job"`
 	}
@@ -474,7 +481,7 @@ func TestHandleSubsListScopesJobToCurrentVideo(t *testing.T) {
 	if respB.Job.Running || respB.Job.Progress != -1 {
 		t.Fatalf("other video must not inherit running job progress, got %+v", respB.Job)
 	}
-	if respB.Job.Root != "r" || respB.Job.Path != "video_b.mp4" {
+	if respB.Job.Root != "r1" || respB.Job.Path != "video_b.mp4" {
 		t.Fatalf("scoped job should carry queried root/path, got %+v", respB.Job)
 	}
 }

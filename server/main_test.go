@@ -184,8 +184,8 @@ func TestRecentFiltersAndOrdersAcrossRoots(t *testing.T) {
 	if len(resp.Entries) != 3 {
 		t.Fatalf("len(recent) = %d, want 3: %+v", len(resp.Entries), resp.Entries)
 	}
-	if resp.Entries[0].RootID != "r2" || resp.Entries[0].Parts != 2 || !strings.HasSuffix(resp.Entries[0].RelPath, "Series/Ep1.mp4") {
-		t.Errorf("recent[0] = %+v, want r2 Series 2 parts", resp.Entries[0])
+	if resp.Entries[0].RootID != "r2" || resp.Entries[0].Parts != 1 || resp.Entries[0].RelPath != "Series/Ep1.mp4" {
+		t.Errorf("recent[0] = %+v, want r2 Series/Ep1.mp4 (unmerged)", resp.Entries[0])
 	}
 	if resp.Entries[1].RootID != "r1" || resp.Entries[1].RelPath != "A_180_SBS.mp4" {
 		t.Errorf("recent[1] = %+v, want r1 A_180_SBS.mp4", resp.Entries[1])
@@ -243,8 +243,8 @@ func TestFlatListAllRootsAndNonEmptyFolderCounts(t *testing.T) {
 	if err := json.Unmarshal(recPing.Body.Bytes(), &pingResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(pingResp.Roots) != 2 || pingResp.Roots[0].VideoCount != 4 || pingResp.Roots[1].VideoCount != 1 {
-		t.Fatalf("ping counts = %+v, want [4, 1]", pingResp.Roots)
+	if len(pingResp.Roots) != 2 || pingResp.Roots[0].VideoCount != 5 || pingResp.Roots[1].VideoCount != 1 {
+		t.Fatalf("ping counts = %+v, want [5, 1]", pingResp.Roots)
 	}
 
 	recFolder := httptest.NewRecorder()
@@ -258,8 +258,8 @@ func TestFlatListAllRootsAndNonEmptyFolderCounts(t *testing.T) {
 	if len(folderResp.Entries) != 2 {
 		t.Fatalf("folder entries = %d (%+v), want 2 (Pack + Top, empty dirs filtered)", len(folderResp.Entries), folderResp.Entries)
 	}
-	if !folderResp.Entries[0].IsDir || folderResp.Entries[0].Name != "Pack" || folderResp.Entries[0].VideoCount != 3 {
-		t.Errorf("folder[0] = %+v, want Pack dir with VideoCount=3", folderResp.Entries[0])
+	if !folderResp.Entries[0].IsDir || folderResp.Entries[0].Name != "Pack" || folderResp.Entries[0].VideoCount != 4 {
+		t.Errorf("folder[0] = %+v, want Pack dir with VideoCount=4", folderResp.Entries[0])
 	}
 
 	recAll := httptest.NewRecorder()
@@ -270,8 +270,8 @@ func TestFlatListAllRootsAndNonEmptyFolderCounts(t *testing.T) {
 	if err := json.Unmarshal(recAll.Body.Bytes(), &allResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(allResp.Entries) != 5 {
-		t.Fatalf("all flat entries = %d, want 5: %+v", len(allResp.Entries), allResp.Entries)
+	if len(allResp.Entries) != 6 {
+		t.Fatalf("all flat entries = %d, want 6: %+v", len(allResp.Entries), allResp.Entries)
 	}
 	for _, e := range allResp.Entries {
 		if e.IsDir {

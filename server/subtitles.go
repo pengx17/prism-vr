@@ -172,6 +172,7 @@ type SubtitleManager struct {
 
 	jobMu     sync.Mutex
 	job       SubJobState
+	jobSeq    uint64
 	jobCancel context.CancelFunc
 
 	dlMu     sync.Mutex
@@ -967,9 +968,11 @@ func cleanAndDedupeCues(raw []SubCue) []SubCue {
 	return out
 }
 
-func (sm *SubtitleManager) setJobState(fn func(*SubJobState)) {
+func (sm *SubtitleManager) setJobStateForSeq(seq uint64, fn func(*SubJobState)) {
 	sm.jobMu.Lock()
-	fn(&sm.job)
+	if sm.jobSeq == seq {
+		fn(&sm.job)
+	}
 	sm.jobMu.Unlock()
 }
 
@@ -1008,6 +1011,8 @@ func (sm *SubtitleManager) startGenerateJob(rootID, relPath string, partIndex in
 	if sm.job.Running && sm.jobCancel != nil {
 		sm.jobCancel()
 	}
+	sm.jobSeq++
+	seq := sm.jobSeq
 	ctx, cancel := context.WithCancel(context.Background())
 	sm.jobCancel = cancel
 	sm.job = SubJobState{
@@ -1026,12 +1031,13 @@ func (sm *SubtitleManager) startGenerateJob(rootID, relPath string, partIndex in
 
 	sm.preemptPregenForForeground()
 	sm.srv.addLog(fmt.Sprintf("开始 AI 字幕生成：%s (%s)", filepath.Base(fullPath), cfg.SourceLang))
-	go sm.runGenerateJob(ctx, fullPath, cfg, startAtMs)
+	go sm.runGenerateJob(seq, ctx, fullPath, cfg, startAtMs)
 	return snapshot, nil
 }
 
 func (sm *SubtitleManager) cancelJob() {
 	sm.jobMu.Lock()
+	sm.jobSeq++
 	if sm.jobCancel != nil {
 		sm.jobCancel()
 		sm.jobCancel = nil
@@ -1081,7 +1087,7 @@ func buildPriorityChunks(totalMs, startAtMs int64) []audioChunk {
 	return ordered
 }
 
-func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, cfg SubtitleConfig, startAtMs int64) {
+func (sm *SubtitleManager) runGenerateJob(seq uint64, ctx context.Context, fullPath string, cfg SubtitleConfig, startAtMs int64) {
 	defer func() {
 		sm.invalidatePregenStats()
 		sm.wakePregen()
@@ -1094,7 +1100,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 	}()
 
 	onProgress := func(pct int, phase, msg string) {
-		sm.setJobState(func(j *SubJobState) {
+		sm.setJobStateForSeq(seq, func(j *SubJobState) {
 			if phase != "" {
 				j.Phase = phase
 			}
@@ -1107,7 +1113,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 		})
 	}
 	onChunk := func(done, total int) {
-		sm.setJobState(func(j *SubJobState) {
+		sm.setJobStateForSeq(seq, func(j *SubJobState) {
 			j.ChunkDone = done
 			j.ChunkTotal = total
 		})
@@ -1116,7 +1122,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 	cueCount, err := sm.runGenerateCore(ctx, fullPath, cfg, startAtMs, &localLlama, onProgress, onChunk)
 	if err != nil {
 		if ctx.Err() != nil {
-			sm.setJobState(func(j *SubJobState) {
+			sm.setJobStateForSeq(seq, func(j *SubJobState) {
 				j.Running = false
 				j.Phase = "cancelled"
 				j.Message = "任务已取消"
@@ -1124,7 +1130,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 			return
 		}
 		sm.srv.addLog("AI 字幕失败：" + err.Error())
-		sm.setJobState(func(j *SubJobState) {
+		sm.setJobStateForSeq(seq, func(j *SubJobState) {
 			j.Running = false
 			j.Phase = "error"
 			j.Error = err.Error()
@@ -1134,7 +1140,7 @@ func (sm *SubtitleManager) runGenerateJob(ctx context.Context, fullPath string, 
 	}
 
 	sm.srv.addLog(fmt.Sprintf("AI 字幕生成完成：%s（%d 句）", filepath.Base(fullPath), cueCount))
-	sm.setJobState(func(j *SubJobState) {
+	sm.setJobStateForSeq(seq, func(j *SubJobState) {
 		j.Running = false
 		j.Phase = "done"
 		j.Progress = 100
