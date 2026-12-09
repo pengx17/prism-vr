@@ -841,7 +841,7 @@ public class MainActivity extends Activity {
                 subManager.cancelGenerate();
             }
         } else if (kind == 25) {
-            float d = (float) Math.max(0.50, Math.min(4.50, b));
+            float d = (float) Math.max(0.20, Math.min(4.50, b));
             if (curProj == 1 || curProj == 2) {
                 curSubDistVr = d;
             } else {

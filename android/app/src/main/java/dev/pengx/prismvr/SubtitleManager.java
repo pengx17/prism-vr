@@ -329,7 +329,7 @@ public final class SubtitleManager {
                     if (pt == null) continue;
                     long t = pt.optLong("t", -1L);
                     float d = (float) pt.optDouble("d", 0.0);
-                    if (t >= 0L && d >= 0.3f && d <= 4.5f) {
+                    if (t >= 0L && d >= 0.18f && d <= 4.5f) {
                         parsed.add(new DepthPoint(t, d));
                     }
                 }

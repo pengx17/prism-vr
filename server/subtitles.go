@@ -1316,15 +1316,26 @@ func (sm *SubtitleManager) runGenerateCore(
 						onProgress(pct, "translating", fmt.Sprintf("AI 翻译第 %d/%d 段 (%d/%d 句)...", ci+1, len(chunks), done, total))
 					}
 				})
+				changed := 0
 				for i, c := range chunkCues {
-					tr := trTexts[i]
-					if strings.TrimSpace(tr) == "" {
-						tr = c.Text
+					tr := strings.TrimSpace(trTexts[i])
+					if tr != "" && tr != strings.TrimSpace(c.Text) {
+						changed++
 					}
-					allTr = append(allTr, SubCue{StartMs: c.StartMs, EndMs: c.EndMs, Text: tr})
-					allBi = append(allBi, SubCue{StartMs: c.StartMs, EndMs: c.EndMs, Text: tr, SubText: c.Text})
 				}
-				publishCache(false, maxCovered)
+				if changed > 0 || len(chunkCues) < 4 {
+					for i, c := range chunkCues {
+						tr := trTexts[i]
+						if strings.TrimSpace(tr) == "" {
+							tr = c.Text
+						}
+						allTr = append(allTr, SubCue{StartMs: c.StartMs, EndMs: c.EndMs, Text: tr})
+						allBi = append(allBi, SubCue{StartMs: c.StartMs, EndMs: c.EndMs, Text: tr, SubText: c.Text})
+					}
+					publishCache(false, maxCovered)
+				} else {
+					sm.srv.addLog(fmt.Sprintf("警告：第 %d/%d 段翻译未生效（%d 句均未译），跳过写入假译文", ci+1, len(chunks), len(chunkCues)))
+				}
 			}
 		}
 
@@ -1336,8 +1347,17 @@ func (sm *SubtitleManager) runGenerateCore(
 		}
 	}
 
+	origClean := cleanAndDedupeCues(allOrig)
+	if canTranslate && len(origClean) >= 5 && (len(allTr) == 0 || isLikelyUntranslated(origClean, allTr, cfg.TargetLang)) {
+		allTr = nil
+		allBi = nil
+		publishCache(false, totalMs)
+		sm.srv.addLog("翻译未完成：译文与原文高度重合，已保留原文轨并标记未完成")
+		return len(origClean), fmt.Errorf("AI 翻译未生效，请检查翻译引擎状态")
+	}
+
 	publishCache(true, totalMs)
-	return len(cleanAndDedupeCues(allOrig)), nil
+	return len(origClean), nil
 }
 
 func (sm *SubtitleManager) extractChunkWAV(ctx context.Context, videoPath, wavPath string, startMs, durMs int64) error {
@@ -1666,6 +1686,45 @@ func (l *ephemeralLlama) Close() {
 		_ = l.cmd.Process.Kill()
 		_ = l.cmd.Wait()
 	}
+}
+
+func hasJapaneseKana(s string) bool {
+	for _, r := range s {
+		if (r >= 0x3040 && r <= 0x309F) || (r >= 0x30A0 && r <= 0x30FF) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLikelyUntranslated(orig, tr []SubCue, targetLang string) bool {
+	n := len(tr)
+	if len(orig) < n {
+		n = len(orig)
+	}
+	if n < 5 {
+		return false
+	}
+	isZh := strings.HasPrefix(strings.ToLower(strings.TrimSpace(targetLang)), "zh")
+	sameCnt := 0
+	kanaCnt := 0
+	for i := 0; i < n; i++ {
+		ot := strings.TrimSpace(orig[i].Text)
+		tt := strings.TrimSpace(tr[i].Text)
+		if tt == "" || tt == ot {
+			sameCnt++
+		}
+		if isZh && hasJapaneseKana(tt) {
+			kanaCnt++
+		}
+	}
+	if sameCnt*100/n >= 65 {
+		return true
+	}
+	if isZh && kanaCnt*100/n >= 55 {
+		return true
+	}
+	return false
 }
 
 func isRefusalText(s string) bool {

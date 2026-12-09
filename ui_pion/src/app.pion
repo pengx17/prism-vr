@@ -315,10 +315,18 @@ fn format_pitch(deg : Double) -> String {
 }
 
 fn format_dist(m : Double) -> String {
-  let tenths = (m * 10.0).round().to_int()
-  let whole = tenths / 10
-  let frac = tenths % 10
-  "\{whole}.\{frac} m"
+  if m < 1.0 {
+    let hundredths = (m * 100.0).round().to_int()
+    let whole = hundredths / 100
+    let frac = hundredths % 100
+    let fs = if frac < 10 { "0\{frac}" } else { "\{frac}" }
+    "\{whole}.\{fs} m"
+  } else {
+    let tenths = (m * 10.0).round().to_int()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "\{whole}.\{frac} m"
+  }
 }
 
 fn rgba_with_alpha(rgb_base : Int64, a_01 : Double) -> Int64 {
@@ -2662,31 +2670,31 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           st.sub_focus_mode.set(1)
                           cmd_set_sub_focus_mode(1)
                         }
-                      }, 0.5, 4.5, 0.05)
+                      }, 0.2, 4.5, 0.05)
                     }} />
-                    <ui::Row width={44.0} along={.End} rigid>
+                    <ui::Row width={48.0} along={.End} rigid>
                       <ui::Text size={12.0} weight={500} color={c_ink_80} text_by=>{format_dist(st.sub_dist.get())} lines={1} />
                     </ui::Row>
                     <ui::Box width={6.0} />
                     <ui::Row gap={4.0} rigid>
                       <ui::Box
-                        width={32.0}
+                        width={34.0}
                         height={24.0}
                         radius={12.0}
                         center
                         on_press=>{
-                          st.sub_dist.set(0.7)
-                          cmd_set_sub_dist(0.7)
+                          st.sub_dist.set(0.30)
+                          cmd_set_sub_dist(0.30)
                           if st.sub_focus_mode.untracked() != 1 {
                             st.sub_focus_mode.set(1)
                             cmd_set_sub_focus_mode(1)
                           }
                         }
                         ref_view={fn(db : view::View) -> Unit {
-                          attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
+                          attach_pill_feel(db, (34.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                         }}
                       >
-                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "近", "0.7")} lines={1} />
+                        <ui::Text size={10.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "超近", "0.3")} lines={1} />
                       </ui::Box>
                       <ui::Box
                         width={32.0}
@@ -2694,8 +2702,8 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         radius={12.0}
                         center
                         on_press=>{
-                          st.sub_dist.set(1.0)
-                          cmd_set_sub_dist(1.0)
+                          st.sub_dist.set(0.60)
+                          cmd_set_sub_dist(0.60)
                           if st.sub_focus_mode.untracked() != 1 {
                             st.sub_focus_mode.set(1)
                             cmd_set_sub_focus_mode(1)
@@ -2705,7 +2713,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                         }}
                       >
-                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "中", "1.0")} lines={1} />
+                        <ui::Text size={10.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "近", "0.6")} lines={1} />
                       </ui::Box>
                       <ui::Box
                         width={32.0}
@@ -2713,8 +2721,8 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                         radius={12.0}
                         center
                         on_press=>{
-                          st.sub_dist.set(2.0)
-                          cmd_set_sub_dist(2.0)
+                          st.sub_dist.set(1.50)
+                          cmd_set_sub_dist(1.50)
                           if st.sub_focus_mode.untracked() != 1 {
                             st.sub_focus_mode.set(1)
                             cmd_set_sub_focus_mode(1)
@@ -2724,7 +2732,7 @@ pub fn build_prism_view(root : view::View, st : PrismState) -> Unit {
                           attach_pill_feel(db, (32.0, 24.0), c_fill_12, c_fill_22, 0L, 0L, 0.0)
                         }}
                       >
-                        <ui::Text size={11.0} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "远", "2.0")} lines={1} />
+                        <ui::Text size={10.5} weight={500} color={c_ink_80} text_by=>{tr(st.is_en.get(), "远", "1.5")} lines={1} />
                       </ui::Box>
                     </ui::Row>
                   </ui::Row>

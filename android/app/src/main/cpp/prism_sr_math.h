@@ -61,7 +61,7 @@ inline SrSize computeSrOutputSize(int videoW, int videoH, int stereo) {
 }
 
 inline float stepSubtitleDepth(float currentDist, float targetDist, bool autoMode, float dtSec) {
-    float goal = autoMode ? std::clamp(targetDist * 0.92f, 0.48f, 3.80f) : std::clamp(targetDist, 0.45f, 4.50f);
+    float goal = autoMode ? std::clamp(targetDist * 0.92f, 0.20f, 3.80f) : std::clamp(targetDist, 0.20f, 4.50f);
     if (!autoMode) {
         return goal;
     }
@@ -71,7 +71,7 @@ inline float stepSubtitleDepth(float currentDist, float targetDist, bool autoMod
     if (std::fabs(goal - next) < 0.005f) {
         next = goal;
     }
-    return std::clamp(next, 0.48f, 3.80f);
+    return std::clamp(next, 0.20f, 3.80f);
 }
 
 }

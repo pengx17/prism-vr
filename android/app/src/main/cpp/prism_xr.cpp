@@ -1872,7 +1872,7 @@ static void xrThreadMain() {
 
         if (snap.inPlayer && !prevInPlayerForSub) {
             subYaw = baseYaw;
-            liveSubDist = std::clamp(snap.autoSubDist > 0.1f ? snap.autoSubDist : snap.subDist, 0.48f, 3.80f);
+            liveSubDist = std::clamp(snap.autoSubDist > 0.1f ? snap.autoSubDist : snap.subDist, 0.20f, 3.80f);
         }
         prevInPlayerForSub = snap.inPlayer;
         if (snap.inPlayer) {
@@ -1897,7 +1897,7 @@ static void xrThreadMain() {
             if (snap.proj == 1 || snap.proj == 2) {
                 float dist = (snap.subFocusMode == prism::kSubFocusSingleEye)
                     ? 1.60f
-                    : std::clamp(liveSubDist, 0.48f, 4.50f);
+                    : std::clamp(liveSubDist, 0.20f, 4.50f);
                 float pitchTot = std::clamp(snap.pitchDeg + snap.subHeightDeg, -78.0f, 75.0f);
                 XrQuaternionf qSubYaw = qFromAxisAngle({0, 1, 0}, subYaw);
                 XrQuaternionf qSubPitch = qFromAxisAngle({1, 0, 0}, pitchTot * kPi / 180.0f);

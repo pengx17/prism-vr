@@ -148,8 +148,8 @@ func disparityToMetersVR180(shiftPx float64, eyeW int) float64 {
 		return 3.8
 	}
 	dist := 0.064 / (2.0 * halfTan)
-	if dist < 0.45 {
-		dist = 0.45
+	if dist < 0.20 {
+		dist = 0.20
 	} else if dist > 3.8 {
 		dist = 3.8
 	}
@@ -175,7 +175,7 @@ func estimateStereoDepthMeters(gray []byte, w, h, stereo int) (float64, bool) {
 	default:
 		return 0, false
 	}
-	maxShift := eyeW / 5
+	maxShift := eyeW / 3
 	if maxShift < 6 {
 		maxShift = 6
 	}
@@ -360,7 +360,7 @@ func (s *Server) handleSubsDepth(w http.ResponseWriter, r *http.Request) {
 	cacheFile := filepath.Join(cacheDir, fmt.Sprintf("depth_s%d.json", stereo))
 	if raw, err := os.ReadFile(cacheFile); err == nil && len(raw) > 2 {
 		var cached DepthCurve
-		if json.Unmarshal(raw, &cached) == nil && cached.Ready && len(cached.Points) > 0 {
+		if json.Unmarshal(raw, &cached) == nil && cached.Version >= 2 && cached.Ready && len(cached.Points) > 0 {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(raw)
 			return
@@ -411,7 +411,7 @@ func (s *Server) handleSubsDepth(w http.ResponseWriter, r *http.Request) {
 	job.mu.RUnlock()
 
 	resp := DepthCurve{
-		Version: 1,
+		Version: 2,
 		Stereo:  stereo,
 		Ready:   ready,
 		Points:  smoothDepthPoints(pts),
@@ -431,7 +431,7 @@ func (s *Server) runDepthJob(jobKey, fullPath, cacheDir, cacheFile string, durSe
 
 		if len(pts) > 0 {
 			_ = os.MkdirAll(cacheDir, 0o755)
-			curve := DepthCurve{Version: 1, Stereo: stereo, Ready: true, Points: pts}
+			curve := DepthCurve{Version: 2, Stereo: stereo, Ready: true, Points: pts}
 			if raw, err := json.Marshal(curve); err == nil {
 				tmp := cacheFile + ".tmp"
 				if os.WriteFile(tmp, raw, 0o644) == nil {

@@ -99,10 +99,24 @@ func (sm *SubtitleManager) hasCompleteSubtitles(fullPath string, cfg SubtitleCon
 		canTr := (cfg.TranslateMode == "openai_http" && cfg.TranslateURL != "") ||
 			(cfg.TranslateMode == "local_llama" && sm.resolveLlamaBin(cfg) != "" && sm.resolveModelPath(cfg.LlamaModel) != "")
 		if canTr {
-			_, biErr := os.Stat(filepath.Join(cacheDir, "cues.bi."+cfg.TargetLang+".json"))
-			_, trErr := os.Stat(filepath.Join(cacheDir, "cues.tr."+cfg.TargetLang+".json"))
+			trPath := filepath.Join(cacheDir, "cues.tr."+cfg.TargetLang+".json")
+			biPath := filepath.Join(cacheDir, "cues.bi."+cfg.TargetLang+".json")
+			_, biErr := os.Stat(biPath)
+			_, trErr := os.Stat(trPath)
 			if biErr != nil && trErr != nil {
 				return false
+			}
+			if trErr == nil {
+				if origRaw, err1 := os.ReadFile(filepath.Join(cacheDir, "cues.orig.json")); err1 == nil {
+					if trRaw, err2 := os.ReadFile(trPath); err2 == nil {
+						var origCues, trCues []SubCue
+						if json.Unmarshal(origRaw, &origCues) == nil && json.Unmarshal(trRaw, &trCues) == nil {
+							if isLikelyUntranslated(origCues, trCues, cfg.TargetLang) {
+								return false
+							}
+						}
+					}
+				}
 			}
 		}
 	}
