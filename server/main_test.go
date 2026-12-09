@@ -84,21 +84,9 @@ func TestListMergesMultiPartAndSingleVideoFolders(t *testing.T) {
 		byRel[e.RelPath] = e
 	}
 
-	mp, ok := byRel["Iceland_Trip_8K_180_SBS/Iceland_Part1.mp4"]
-	if !ok {
-		t.Fatalf("multi-part folder did not merge: %+v", resp.Entries)
-	}
-	if mp.IsDir || mp.Parts != 3 || mp.Name != "Iceland Trip" {
-		t.Errorf("multi-part entry = %+v, want non-dir Parts=3 Name='Iceland Trip'", mp)
-	}
-	if len(mp.PartPaths) != 3 ||
-		mp.PartPaths[0] != "Iceland_Trip_8K_180_SBS/Iceland_Part1.mp4" ||
-		mp.PartPaths[1] != "Iceland_Trip_8K_180_SBS/Iceland_Part2.mp4" ||
-		mp.PartPaths[2] != "Iceland_Trip_8K_180_SBS/Iceland_Part3.mp4" {
-		t.Errorf("partPaths order = %v", mp.PartPaths)
-	}
-	if mp.Projection != "vr180_sbs" {
-		t.Errorf("multi-part projection = %q, want vr180_sbs", mp.Projection)
+	mp, ok := byRel["Iceland_Trip_8K_180_SBS"]
+	if !ok || !mp.IsDir || mp.VideoCount != 3 {
+		t.Fatalf("multi-part folder should remain a directory with 3 separate videos, got: %+v", byRel)
 	}
 
 	sv, ok := byRel["Single_Wrapper/Alps_VR180_8K_SBS.mp4"]
@@ -106,14 +94,35 @@ func TestListMergesMultiPartAndSingleVideoFolders(t *testing.T) {
 		t.Errorf("single-video folder did not unwrap cleanly: %+v", sv)
 	}
 
-	nd, ok := byRel["Nordic_8K/Nordic-101_1_8K.mp4"]
-	if !ok || nd.IsDir || nd.Parts != 2 {
-		t.Errorf("trailing-quality multi-part folder did not merge: %+v", nd)
+	nd, ok := byRel["Nordic_8K"]
+	if !ok || !nd.IsDir || nd.VideoCount != 2 {
+		t.Errorf("multi-video folder should not auto-merge: %+v", nd)
 	}
 
 	col, ok := byRel["Mixed_Collection"]
 	if !ok || !col.IsDir {
 		t.Errorf("unrelated collection folder should remain a directory: %+v", col)
+	}
+
+	reqFlat := httptest.NewRequest(http.MethodGet, "/api/list?root=r&mode=flat", nil)
+	recFlat := httptest.NewRecorder()
+	srv.routes().ServeHTTP(recFlat, reqFlat)
+	if recFlat.Code != http.StatusOK {
+		t.Fatalf("flat status = %d", recFlat.Code)
+	}
+	var flatResp struct {
+		Entries []Entry `json:"entries"`
+	}
+	if err := json.Unmarshal(recFlat.Body.Bytes(), &flatResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(flatResp.Entries) != 8 {
+		t.Fatalf("flat list should expose all 8 individual videos, got %d", len(flatResp.Entries))
+	}
+	for _, e := range flatResp.Entries {
+		if e.Parts != 1 || len(e.PartPaths) > 0 {
+			t.Errorf("expected unmerged single-file entry, got %+v", e)
+		}
 	}
 }
 

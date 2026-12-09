@@ -432,4 +432,51 @@ func TestRefineCuesWithWavEnergy(t *testing.T) {
 	}
 }
 
+func TestHandleSubsListScopesJobToCurrentVideo(t *testing.T) {
+	srv, mediaDir := makeTestPregenServer(t)
+	vidA := filepath.Join(mediaDir, "video_a.mp4")
+	vidB := filepath.Join(mediaDir, "video_b.mp4")
+	_ = os.WriteFile(vidA, []byte("a"), 0o644)
+	_ = os.WriteFile(vidB, []byte("b"), 0o644)
+
+	srv.subs.jobMu.Lock()
+	srv.subs.job = SubJobState{
+		Running:  true,
+		Root:     "r",
+		Path:     "video_a.mp4",
+		Progress: 42,
+		Message:  "AI 翻译第 3/9 段...",
+	}
+	srv.subs.jobMu.Unlock()
+
+	reqA := httptest.NewRequest(http.MethodGet, "/api/subs?root=r&path=video_a.mp4&part=0", nil)
+	recA := httptest.NewRecorder()
+	srv.routes().ServeHTTP(recA, reqA)
+	var respA struct {
+		Job SubJobState `json:"job"`
+	}
+	if err := json.Unmarshal(recA.Body.Bytes(), &respA); err != nil {
+		t.Fatal(err)
+	}
+	if !respA.Job.Running || respA.Job.Progress != 42 {
+		t.Fatalf("matching video should see live job progress, got %+v", respA.Job)
+	}
+
+	reqB := httptest.NewRequest(http.MethodGet, "/api/subs?root=r&path=video_b.mp4&part=0", nil)
+	recB := httptest.NewRecorder()
+	srv.routes().ServeHTTP(recB, reqB)
+	var respB struct {
+		Job SubJobState `json:"job"`
+	}
+	if err := json.Unmarshal(recB.Body.Bytes(), &respB); err != nil {
+		t.Fatal(err)
+	}
+	if respB.Job.Running || respB.Job.Progress != -1 {
+		t.Fatalf("other video must not inherit running job progress, got %+v", respB.Job)
+	}
+	if respB.Job.Root != "r" || respB.Job.Path != "video_b.mp4" {
+		t.Fatalf("scoped job should carry queried root/path, got %+v", respB.Job)
+	}
+}
+
 

@@ -136,6 +136,9 @@ public final class SubtitleManager {
             depthPoints = Collections.emptyList();
             depthReady = false;
             curDepthStereo = 0;
+            jobRunning = false;
+            jobProgress = -1;
+            jobMessage = "";
         }
         final long gen = sessionGen;
         pool.execute(() -> fetchTracksInternal(gen, rootId, partRelPath, partIndex));
@@ -378,7 +381,7 @@ public final class SubtitleManager {
             if (j != null) {
                 boolean matches = rootId.equals(j.optString("root", "")) && partPath.equals(j.optString("path", ""));
                 boolean running = j.optBoolean("running", false);
-                if (running || matches) {
+                if (matches) {
                     jobRunning = running;
                     jobProgress = running ? j.optInt("progress", 0) : -1;
                     String err = j.optString("error", "");
@@ -386,6 +389,7 @@ public final class SubtitleManager {
                 } else {
                     jobRunning = false;
                     jobProgress = -1;
+                    jobMessage = running ? "其他视频正在生成字幕 · 点「AI 生成」可切换" : "";
                 }
             }
 

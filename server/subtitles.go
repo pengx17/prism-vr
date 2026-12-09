@@ -974,7 +974,7 @@ func (sm *SubtitleManager) setJobState(fn func(*SubJobState)) {
 }
 
 func (sm *SubtitleManager) startGenerateJob(rootID, relPath string, partIndex int, startAtMs int64, langOverride string, translateOverride *bool) (SubJobState, error) {
-	fullPath, _, err := sm.srv.resolvePath(rootID, relPath)
+	fullPath, cleanRel, err := sm.srv.resolvePath(rootID, relPath)
 	if err != nil {
 		return SubJobState{}, err
 	}
@@ -1013,7 +1013,7 @@ func (sm *SubtitleManager) startGenerateJob(rootID, relPath string, partIndex in
 	sm.job = SubJobState{
 		Running:   true,
 		Root:      rootID,
-		Path:      relPath,
+		Path:      cleanRel,
 		PartIndex: partIndex,
 		PartName:  filepath.Base(fullPath),
 		Phase:     "preparing",
@@ -2078,7 +2078,7 @@ func (s *Server) handleSubsList(w http.ResponseWriter, r *http.Request) {
 	rootID := r.URL.Query().Get("root")
 	rel := r.URL.Query().Get("path")
 	partIdx, _ := strconv.Atoi(r.URL.Query().Get("part"))
-	full, _, err := s.resolvePath(rootID, rel)
+	full, cleanRel, err := s.resolvePath(rootID, rel)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -2087,6 +2087,27 @@ func (s *Server) handleSubsList(w http.ResponseWriter, r *http.Request) {
 	s.subs.jobMu.Lock()
 	jobCopy := s.subs.job
 	s.subs.jobMu.Unlock()
+
+	matchesCurrent := jobCopy.Root == rootID && jobCopy.Path == cleanRel
+	if !matchesCurrent {
+		if jobCopy.Running {
+			jobCopy = SubJobState{
+				Running:  false,
+				Root:     rootID,
+				Path:     cleanRel,
+				Progress: -1,
+				Message:  "其他视频正在生成字幕 · 点「AI 生成」可切换为当前视频",
+			}
+		} else {
+			jobCopy = SubJobState{
+				Running:  false,
+				Root:     rootID,
+				Path:     cleanRel,
+				Progress: -1,
+				Message:  "",
+			}
+		}
+	}
 
 	cfg := s.getSubtitleConfig()
 	aiReady := s.ffmpegPath != "" && ((cfg.ASREngine == "whisper_cpp" && s.subs.resolveWhisperBin(cfg) != "" && s.subs.resolveModelPath(cfg.WhisperModel) != "") ||

@@ -719,70 +719,7 @@ func (s *Server) tryCollapseDir(rootID, dirRel, dirName, dirFull string, dirInfo
 		}
 		return e, true
 	}
-	ordered, ok := orderMultiPartVideos(videos)
-	if !ok {
-		return Entry{}, false
-	}
-	partPaths := make([]string, len(ordered))
-	partURLs := make([]string, len(ordered))
-	partDurs := make([]float64, len(ordered))
-	var totalSize int64
-	var totalDur float64
-	var latestMtime int64 = dirInfo.ModTime().Unix()
-	var width, height int
-	var hasSub bool
-	for i, v := range ordered {
-		pRel := dirRel + "/" + v.Name
-		pFull := filepath.Join(dirFull, v.Name)
-		partPaths[i] = pRel
-		partURLs[i] = makeQueryURL("/api/media", rootID, pRel)
-		totalSize += v.Info.Size()
-		if mt := v.Info.ModTime().Unix(); mt > latestMtime {
-			latestMtime = mt
-		}
-		if !hasSub && s.subs != nil && s.subs.hasAnySubtitles(pFull) {
-			hasSub = true
-		}
-		vm, _ := s.getOrProbeMeta(s.stateKey(rootID, pRel), pFull, v.Info)
-		partDurs[i] = vm.DurationSec
-		totalDur += vm.DurationSec
-		if i == 0 {
-			width = vm.Width
-			height = vm.Height
-		}
-	}
-	primaryRel := partPaths[0]
-	key := s.stateKey(rootID, primaryRel)
-	s.stateMu.RLock()
-	st := s.state[key]
-	s.stateMu.RUnlock()
-	proj := st.Projection
-	if proj == "" {
-		proj = detectProjection(dirName+" "+ordered[0].Name, width, height)
-	}
-	if totalDur <= 0 && st.DurationMs > 0 {
-		totalDur = float64(st.DurationMs) / 1000.0
-	}
-	return Entry{
-		RootID:        rootID,
-		Name:          cleanDisplayName(dirName),
-		RelPath:       primaryRel,
-		IsDir:         false,
-		Size:          totalSize,
-		Mtime:         latestMtime,
-		Width:         width,
-		Height:        height,
-		DurationSec:   totalDur,
-		Projection:    proj,
-		ProgressMs:    st.ProgressMs,
-		ThumbURL:      makeQueryURL("/api/thumb", rootID, primaryRel),
-		MediaURL:      partURLs[0],
-		Parts:         len(ordered),
-		HasSub:        hasSub,
-		PartPaths:     partPaths,
-		PartMediaURLs: partURLs,
-		PartDurations: partDurs,
-	}, true
+	return Entry{}, false
 }
 
 func (s *Server) countLeafCollapse(dirFull string) (int, bool) {
@@ -810,9 +747,6 @@ func (s *Server) countLeafCollapse(dirFull string) (int, bool) {
 	}
 	videos = filterMainDirVideos(videos)
 	if len(videos) == 1 {
-		return 1, true
-	}
-	if _, ok := orderMultiPartVideos(videos); ok {
 		return 1, true
 	}
 	return 0, false
